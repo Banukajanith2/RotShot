@@ -8,12 +8,14 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "sounds": "node scripts/generate-sounds.js"
+    "sounds": "node scripts/generate-sounds.js",
+    "deploy": "vite build && gh-pages --dist dist --nojekyll --message \"Deploy RotShot\""
   },
   "dependencies": {
     "phaser": "^3.90.0"
   },
   "devDependencies": {
+    "gh-pages": "^6.3.0",
     "vite": "^7.0.0"
   }
 }
