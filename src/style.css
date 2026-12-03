@@ -9,16 +9,17 @@
   --gold: #f2b33d;
   --gold-dark: #c98a1a;
   --red: #c8442f;
-  --font: 'Trebuchet MS', 'Segoe UI', Verdana, sans-serif;
+  --font: 'Trebuchet MS', 'Segoe UI', Verdana, 'Microsoft YaHei', 'PingFang SC', 'Noto Sans SC', sans-serif;
 
   /* Size shared by the two corner widgets (credit badge and Sound button) */
   --corner-size: 46px;
   --corner-font: 16px;
 
   /* Themed mouse cursors: cartoony arrows drawn as inline SVG (hotspot at the tip).
-     Gold = normal, cream = hovering something clickable, grey = disabled. */
+     Gold arrow = normal, cream pointing hand = hovering something clickable,
+     grey arrow = disabled. */
   --cursor-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cpath d='M3 2 L3 22 L8.5 17 L12.5 25.5 L16.5 23.8 L12.6 15.5 L19.5 15.5 Z' fill='%23f2b33d' stroke='%233b2414' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M5.5 7 L5.5 14' stroke='%23fff3dc' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") 3 2, default;
-  --cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cpath d='M3 2 L3 22 L8.5 17 L12.5 25.5 L16.5 23.8 L12.6 15.5 L19.5 15.5 Z' fill='%23fff3dc' stroke='%233b2414' stroke-width='2.2' stroke-linejoin='round'/%3E%3Ccircle cx='22' cy='22' r='4' fill='%23f2b33d' stroke='%233b2414' stroke-width='1.6'/%3E%3C/svg%3E") 3 2, pointer;
+  --cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cg fill='%233b2414' stroke='%233b2414' stroke-width='3.2' stroke-linejoin='round'%3E%3Crect x='8' y='1.5' width='5.4' height='15' rx='2.7'/%3E%3Crect x='7' y='11.5' width='16.5' height='13' rx='5'/%3E%3Crect x='12.6' y='9.6' width='4' height='7' rx='2'/%3E%3Crect x='16.2' y='10.4' width='4' height='6.6' rx='2'/%3E%3Crect x='19.8' y='11.4' width='3.8' height='6' rx='1.9'/%3E%3Crect x='1.2' y='14.6' width='9' height='5' rx='2.5' transform='rotate(32 5.7 17.1)'/%3E%3C/g%3E%3Cg fill='%23fff3dc'%3E%3Crect x='8' y='1.5' width='5.4' height='15' rx='2.7'/%3E%3Crect x='7' y='11.5' width='16.5' height='13' rx='5'/%3E%3Crect x='12.6' y='9.6' width='4' height='7' rx='2'/%3E%3Crect x='16.2' y='10.4' width='4' height='6.6' rx='2'/%3E%3Crect x='19.8' y='11.4' width='3.8' height='6' rx='1.9'/%3E%3Crect x='1.2' y='14.6' width='9' height='5' rx='2.5' transform='rotate(32 5.7 17.1)'/%3E%3C/g%3E%3Cpath d='M16.4 12.5v2.5M20 13.2v2.2' stroke='%23c9b89a' stroke-width='1' stroke-linecap='round'/%3E%3Cpath d='M9.6 4.5v6' stroke='%23ffffff' stroke-width='1.4' stroke-linecap='round' opacity='0.8'/%3E%3C/svg%3E") 10 2, pointer;
   --cursor-disabled: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cpath d='M3 2 L3 22 L8.5 17 L12.5 25.5 L16.5 23.8 L12.6 15.5 L19.5 15.5 Z' fill='%23cbb89a' stroke='%236b5a44' stroke-width='2.2' stroke-linejoin='round'/%3E%3C/svg%3E") 3 2, not-allowed;
 }
 
@@ -56,6 +57,7 @@ body {
 }
 
 .panel {
+  position: relative; /* for the round Back button in the corner */
   pointer-events: auto;
   background: var(--cream);
   border: 6px solid var(--brown);
@@ -411,4 +413,416 @@ label.field {
   .panel {
     padding: 20px 18px;
   }
+}
+
+/* ------------------------------------------------------------------------
+   Sub-menus: back button, settings rows, choices, toggles, sliders
+   ------------------------------------------------------------------------ */
+/* Sub-menu header: Back button | title (centred) | spacer the size of the
+   button. Everything sits on one level, with clear space between. */
+.panel-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+
+.panel-header h2 {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  line-height: 1.2;
+  text-align: center;
+}
+
+.header-spacer {
+  flex: none;
+  width: 42px;
+}
+
+.panel-header + .subtitle {
+  margin-top: -4px;
+}
+
+/* Round Back button (chevron) */
+.back-chevron {
+  flex: none;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border-radius: 50%;
+  background: var(--cream);
+  border: 4px solid var(--brown);
+  box-shadow: 0 4px 0 var(--brown);
+  color: var(--brown-dark);
+  cursor: var(--cursor-pointer);
+  transition: transform 0.12s, background 0.1s;
+}
+
+.back-chevron:hover,
+.back-chevron:focus-visible {
+  background: var(--cream-dark);
+  transform: translateX(-2px);
+}
+
+.back-chevron:active {
+  transform: translateY(3px);
+  box-shadow: 0 1px 0 var(--brown);
+}
+
+
+
+.btn.danger {
+  background: #f0c2b4;
+  border-color: #8a2a1e;
+  box-shadow: 0 5px 0 #8a2a1e;
+  color: #6b1a12;
+}
+
+.settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  margin: 0 0 4px;
+}
+
+.settings-section {
+  margin: 4px 0 0;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+  color: var(--gold-dark);
+  border-bottom: 2px solid var(--cream-dark);
+  padding-bottom: 3px;
+}
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  background: #fffaf0;
+  border: 3px solid var(--cream-dark);
+  border-radius: 12px;
+  padding: 2px 6px 2px 12px;
+  min-height: 34px;
+}
+
+.setting-label {
+  font-weight: bold;
+  font-size: 15px;
+  color: var(--brown);
+}
+
+.setting-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: flex-end;
+}
+
+/* Small pill buttons: language choices, On/Off toggles, key bindings */
+.choice {
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: bold;
+  color: var(--brown-dark);
+  background: var(--cream-dark);
+  border: 3px solid var(--brown-light);
+  border-radius: 999px;
+  padding: 3px 10px;
+  min-width: 52px;
+  cursor: var(--cursor-pointer);
+  transition: background 0.1s, transform 0.06s;
+}
+
+.choice:hover {
+  background: #f7e6c4;
+}
+
+.choice:active {
+  transform: translateY(2px);
+}
+
+.choice.on {
+  background: var(--gold);
+  border-color: var(--brown);
+}
+
+.toggle {
+  min-width: 70px;
+}
+
+.keybind {
+  min-width: 110px;
+  font-family: Consolas, 'Courier New', var(--font);
+}
+
+.keybind.listening {
+  background: #fff3a0;
+  border-color: var(--gold-dark);
+  animation: pulse 0.8s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  50% {
+    transform: scale(1.06);
+  }
+}
+
+/* Volume slider in the theme colours */
+.slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 110px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--cream-dark);
+  border: 2px solid var(--brown-light);
+  cursor: var(--cursor-pointer);
+}
+
+.slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--gold);
+  border: 3px solid var(--brown);
+}
+
+.slider::-moz-range-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--gold);
+  border: 3px solid var(--brown);
+}
+
+.slider-value {
+  min-width: 42px;
+  text-align: right;
+  font-weight: bold;
+  color: var(--brown-light);
+}
+
+/* Player colour swatches (multiplayer settings) */
+.swatch {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--swatch);
+  border: 4px solid var(--cream-dark);
+  box-shadow: 0 0 0 2px var(--brown-light);
+  cursor: var(--cursor-pointer);
+}
+
+.swatch.on {
+  border-color: #fffaf0;
+  box-shadow: 0 0 0 3px var(--brown), 0 0 0 6px var(--gold);
+}
+
+/* Achievements: top run cards with gold, silver and bronze medals */
+.run-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  background: #fffaf0;
+  border: 3px solid var(--cream-dark);
+  border-radius: 16px;
+  padding: 10px 14px;
+  text-align: left;
+}
+
+.medal {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 22px;
+  font-weight: 900;
+  color: var(--brown-dark);
+  border: 4px solid var(--brown);
+}
+
+.rank-1 .medal {
+  background: radial-gradient(circle at 35% 30%, #fff3a0, #f2b33d 60%, #c98a1a);
+}
+
+.rank-2 .medal {
+  background: radial-gradient(circle at 35% 30%, #ffffff, #c9ccd2 60%, #8e939c);
+}
+
+.rank-3 .medal {
+  background: radial-gradient(circle at 35% 30%, #ffd9b0, #c8803e 60%, #8a5226);
+}
+
+.rank-1 {
+  border-color: var(--gold);
+}
+
+.run-info {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Level on the left, date on the right, on one line */
+.run-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.run-level {
+  font-size: 20px;
+  font-weight: 900;
+  color: var(--brown);
+}
+
+/* The three stats always stay on one line */
+.run-stats {
+  display: flex;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  gap: 16px;
+  font-size: 13.5px;
+  color: var(--brown-light);
+}
+
+.run-date {
+  font-size: 13px;
+  color: var(--brown-light);
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .setting-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .setting-control,
+  .choices {
+    justify-content: flex-start;
+  }
+}
+
+/* Language dropdown in the theme colours */
+.select {
+  font-family: var(--font);
+  font-size: 14px;
+  font-weight: bold;
+  color: var(--brown-dark);
+  background: var(--cream-dark);
+  border: 3px solid var(--brown-light);
+  border-radius: 999px;
+  padding: 3px 10px;
+  cursor: var(--cursor-pointer);
+  outline: none;
+}
+
+.select:focus {
+  border-color: var(--gold-dark);
+}
+
+.reset-btn,
+#btn-reset-keys {
+  margin-top: 10px;
+}
+
+/* Achievements cards: fit the normal menu width */
+.run-card {
+  padding: 8px 10px;
+  gap: 10px;
+}
+
+.run-date {
+  font-size: 12px;
+}
+
+/* One achievements stat: icon + number */
+.run-stat {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: var(--cursor-arrow);
+}
+
+.run-stat svg {
+  flex: none;
+}
+
+.run-stat b {
+  color: var(--brown);
+  font-size: 15px;
+}
+
+/* Menu text that must stay on one line (ui.js shrinks it to fit if needed) */
+.panel h2,
+.panel .btn,
+.setting-label,
+.panel .choice {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: clip;
+}
+
+.setting-label {
+  min-width: 0;
+  flex: 1;
+}
+
+.setting-control {
+  flex: none;
+}
+
+.row > .btn {
+  min-width: 0;
+}
+
+/* In-game pause button: same height as the health bar (incl. its outline),
+   placed just before it. Positions match Hud (bar outline starts at y = 13). */
+#pause-btn {
+  position: fixed;
+  left: 13px;
+  top: 13px;
+  z-index: 10;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--cream);
+  border: 3px solid var(--brown-dark);
+  color: var(--brown-dark);
+  cursor: var(--cursor-pointer);
+  transition: background 0.1s, transform 0.06s;
+}
+
+#pause-btn[hidden] {
+  display: none;
+}
+
+#pause-btn:hover {
+  background: var(--gold);
+}
+
+#pause-btn:active {
+  transform: translateY(1px);
 }

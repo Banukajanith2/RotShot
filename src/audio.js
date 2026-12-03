@@ -9,6 +9,7 @@
 //   requested before then starts at that moment.
 import { STORAGE_KEYS } from '../shared/constants.js';
 import { load, save } from './storage.js';
+import { settings } from './settings.js';
 
 // ---------------------------------------------------------------------------
 // Manifest: sound name -> file in public/audio/
@@ -30,6 +31,19 @@ export const SOUND_FILES = {
   respawn: 'respawn.wav',
   uiClick: 'uiClick.wav',
   matchWin: 'matchWin.wav',
+  streakTick: 'streakTick.wav',
+  tierUp: 'tierUp.wav',
+  powerup: 'powerup.wav',
+  gunPickup: 'gunPickup.wav',
+  dodge: 'dodge.wav',
+  explosion: 'explosion.wav',
+  bloaterPop: 'bloaterPop.wav',
+  bossRoar: 'bossRoar.wav',
+  bossSlam: 'bossSlam.wav',
+  splash: 'splash.wav',
+  blower: 'blower.wav',
+  sprintWarn: 'sprintWarn.wav',
+  sparkZap: 'sparkZap.wav',
   musicMenu: 'musicMenu.wav',
   musicSolo: 'musicSolo.wav',
   musicPvp: 'musicPvp.wav',
@@ -45,6 +59,14 @@ const BASE_VOLUME = {
   coin: 0.35,
   uiClick: 0.5,
   pvpHit: 0.5,
+  streakTick: 0.3,
+  tierUp: 0.6,
+  dodge: 0.35,
+  explosion: 0.65,
+  blower: 0.25,
+  bossRoar: 0.8,
+  bossSlam: 0.8,
+  sprintWarn: 0.45,
 };
 const MUSIC_VOLUME = 0.35;
 const MUSIC_FADE_SECONDS = 0.6;
@@ -56,6 +78,8 @@ const PITCH_VARIATION = {
   zombieHit: 0.12,
   zombieDie: 0.1,
   zombieRise: 0.12,
+  explosion: 0.08,
+  splash: 0.1,
   pvpHit: 0.12,
   coin: 0.04,
 };
@@ -74,11 +98,29 @@ class AudioManager {
     this.loaded = null; // promise from loadAll()
 
     if (this.ctx) {
+      // Signal chain: each sound -> sfx or music bus -> master -> speakers.
+      // The three volume sliders in Settings control these gains.
       this.master = this.ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : 1;
       this.master.connect(this.ctx.destination);
+      this.sfxBus = this.ctx.createGain();
+      this.sfxBus.connect(this.master);
+      this.musicBus = this.ctx.createGain();
+      this.musicBus.connect(this.master);
+      this.applyVolumes();
+      settings.onChange((key) => {
+        if (key === 'master' || key === 'music' || key === 'sfx') this.applyVolumes();
+      });
       this.setupUnlock();
     }
+  }
+
+  // Set the bus gains from the settings (and mute)
+  applyVolumes() {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    this.master.gain.setTargetAtTime(this.muted ? 0 : settings.get('master'), now, 0.02);
+    this.sfxBus.gain.setTargetAtTime(settings.get('sfx'), now, 0.02);
+    this.musicBus.gain.setTargetAtTime(settings.get('music'), now, 0.02);
   }
 
   // Resume the audio context on the first user gesture.
@@ -143,7 +185,7 @@ class AudioManager {
 
     const gain = this.ctx.createGain();
     gain.gain.value = (BASE_VOLUME[name] ?? 0.6) * volume;
-    source.connect(gain).connect(this.master);
+    source.connect(gain).connect(this.sfxBus);
     source.start();
   }
 
@@ -173,7 +215,7 @@ class AudioManager {
     const now = this.ctx.currentTime;
     gain.gain.setValueAtTime(0, now);
     gain.gain.linearRampToValueAtTime(MUSIC_VOLUME, now + MUSIC_FADE_SECONDS);
-    source.connect(gain).connect(this.master);
+    source.connect(gain).connect(this.musicBus);
     source.start();
     this.music = { name, source, gain };
   }
@@ -193,7 +235,7 @@ class AudioManager {
   setMuted(muted) {
     this.muted = muted;
     save(STORAGE_KEYS.MUTED, muted ? '1' : '0');
-    if (this.ctx) this.master.gain.setTargetAtTime(muted ? 0 : 1, this.ctx.currentTime, 0.02);
+    this.applyVolumes();
     this.listeners.forEach((fn) => fn(muted));
   }
 

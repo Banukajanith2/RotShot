@@ -2,7 +2,12 @@
 import Phaser from 'phaser';
 import { buildWorld, ySortDepth, DEPTH } from './world.js';
 import { Ambience } from './nature.js';
-import { showMainMenu } from '../ui.js';
+import {
+  showMainMenu, showMultiplayerMenu, showMultiplayerSettings, showAchievements,
+  showSettings, showControls, isCapturingKey,
+} from '../ui.js';
+import { settings } from '../settings.js';
+import { loadTopRuns, clearRuns } from '../runs.js';
 import { load, save } from '../storage.js';
 import { audio } from '../audio.js';
 import { STORAGE_KEYS, SOLO } from '../../shared/constants.js';
@@ -43,21 +48,84 @@ export default class MenuScene extends Phaser.Scene {
 
     // Starts after the first click or key press if the browser blocks autoplay
     audio.playMusic('musicMenu');
-    this.showMenu();
+    this.showView('main');
+
+    // Esc goes back one menu. (While Settings > Controls waits for a key, the
+    // rebind handler swallows Esc first, so it only cancels the rebind.)
+    const onKey = (e) => {
+      if (e.code === 'Escape' && !isCapturingKey()) this.goBack();
+    };
+    window.addEventListener('keydown', onKey);
+    // Changing the language re-draws the current menu in the new language
+    const stopListening = settings.onChange((key) => {
+      if (key === 'language' || key === 'keys') this.showView(this.view, false);
+    });
+    this.events.once('shutdown', () => {
+      window.removeEventListener('keydown', onKey);
+      stopListening();
+    });
   }
 
   blocked(x, y) {
     return this.river.isWater(x, y, 16) || this.blockers.some((o) => Math.hypot(o.x - x, o.y - y) < o.r + 16);
   }
 
-  showMenu() {
-    showMainMenu({
-      name: load(STORAGE_KEYS.NAME, ''),
-      bestLevel: Number(load(STORAGE_KEYS.BEST_LEVEL, 0)) || 0,
-      lobbiesEnabled: false, // PvP arrives in Phase 3
-      onNameChange: (name) => save(STORAGE_KEYS.NAME, name.slice(0, 16)),
-      onSolo: () => this.scene.start('SoloScene'),
-    });
+  // -------------------------------------------------------------------------
+  // Menu navigation
+  //   main -> multiplayer -> mpSettings
+  //   main -> achievements
+  //   main -> settings -> controls
+  // Every sub-menu has a Back button; Esc also goes back one step.
+  // -------------------------------------------------------------------------
+  showView(view, animate = true) {
+    this.view = view;
+    const go = (next) => () => this.showView(next);
+    switch (view) {
+      case 'multiplayer':
+        return showMultiplayerMenu({
+          animate,
+          lobbiesEnabled: false, // lobbies arrive in Phase 3
+          onSettings: go('mpSettings'),
+          onBack: go('main'),
+        });
+      case 'mpSettings':
+        return showMultiplayerSettings({ animate, onBack: go('multiplayer') });
+      case 'achievements':
+        return showAchievements({ animate, runs: loadTopRuns(), onBack: go('main') });
+      case 'settings':
+        return showSettings({
+          animate,
+          onControls: go('controls'),
+          onBack: go('main'),
+          onReset: () => {
+            save(STORAGE_KEYS.BEST_LEVEL, 0);
+            save(STORAGE_KEYS.BEST_STREAK, 0);
+            clearRuns();
+          },
+        });
+      case 'controls':
+        return showControls({ animate, onBack: go('settings') });
+      default:
+        this.view = 'main';
+        return showMainMenu({
+          animate,
+          name: load(STORAGE_KEYS.NAME, ''),
+          onNameChange: (name) => save(STORAGE_KEYS.NAME, name.slice(0, 16)),
+          onSolo: () => this.scene.start('SoloScene'),
+          onMultiplayer: go('multiplayer'),
+          onAchievements: go('achievements'),
+          onSettings: go('settings'),
+        });
+    }
+  }
+
+  // Where Back (and Esc) leads from each view
+  goBack() {
+    const parent = { multiplayer: 'main', achievements: 'main', settings: 'main', controls: 'settings', mpSettings: 'multiplayer' };
+    if (parent[this.view]) {
+      audio.play('uiClick');
+      this.showView(parent[this.view]);
+    }
   }
 
   update(time, delta) {

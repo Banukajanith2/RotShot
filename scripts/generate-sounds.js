@@ -164,6 +164,100 @@ const SFX = {
     tone(b, { dur: 0.15, from: 120, to: 50, vol: 0.6, decay: 15 });
     return b;
   },
+  // --- Single player upgrade sounds ---
+  streakTick() {
+    // A short bright pluck. Played faster (higher) for each kill in a streak.
+    const b = makeBuffer(0.12);
+    tone(b, { dur: 0.1, from: freq('E5'), type: 'tri', vol: 0.6, decay: 30 });
+    tone(b, { dur: 0.06, from: freq('E6'), type: 'square', vol: 0.12, decay: 40 });
+    return b;
+  },
+  tierUp() {
+    const b = makeBuffer(0.7);
+    ['C5', 'G5', 'C6'].forEach((n, i) => {
+      tone(b, { start: i * 0.07, dur: i === 2 ? 0.5 : 0.08, from: freq(n), type: 'square', vol: 0.22, release: i === 2 ? 0.35 : 0.02 });
+      tone(b, { start: i * 0.07, dur: i === 2 ? 0.5 : 0.08, from: freq(n) / 2, type: 'saw', vol: 0.15, release: 0.03 });
+    });
+    lowpass(b, 0.5);
+    noiseBurst(b, { start: 0.14, dur: 0.3, vol: 0.25, decay: 10, tone: 0.9, high: true });
+    return b;
+  },
+  powerup() {
+    const b = makeBuffer(0.5);
+    tone(b, { dur: 0.4, from: 400, to: 1600, type: 'tri', vol: 0.5, attack: 0.01, release: 0.15 });
+    tone(b, { start: 0.05, dur: 0.35, from: 800, to: 3200, type: 'sine', vol: 0.2, release: 0.15, vibRate: 25, vibDepth: 0.03 });
+    return b;
+  },
+  gunPickup() {
+    const b = makeBuffer(0.45);
+    noiseBurst(b, { dur: 0.05, vol: 0.6, decay: 60, tone: 0.7 }); // click
+    noiseBurst(b, { start: 0.12, dur: 0.06, vol: 0.7, decay: 50, tone: 0.5 }); // clack
+    tone(b, { start: 0.18, dur: 0.25, from: freq('A4'), to: freq('A5'), type: 'square', vol: 0.15, release: 0.1 });
+    lowpass(b, 0.6);
+    return b;
+  },
+  dodge() {
+    const b = makeBuffer(0.25);
+    noiseBurst(b, { dur: 0.22, vol: 0.7, decay: 9, tone: 0.35, attack: 0.04 });
+    tone(b, { dur: 0.2, from: 300, to: 160, vol: 0.2, release: 0.1 });
+    return b;
+  },
+  explosion() {
+    const b = makeBuffer(0.9);
+    noiseBurst(b, { dur: 0.85, vol: 1, decay: 4.5, tone: 0.18 });
+    tone(b, { dur: 0.6, from: 110, to: 30, vol: 1, decay: 5 });
+    noiseBurst(b, { dur: 0.08, vol: 0.6, decay: 40, tone: 0.8 });
+    lowpass(b, 0.55);
+    return b;
+  },
+  bloaterPop() {
+    const b = makeBuffer(0.6);
+    tone(b, { dur: 0.12, from: 240, to: 60, vol: 0.9, decay: 18 });
+    noiseBurst(b, { dur: 0.5, vol: 0.9, decay: 7, tone: 0.1 }); // wet splatter
+    for (const s of [0.1, 0.18, 0.27]) noiseBurst(b, { start: s, dur: 0.06, vol: 0.4, decay: 40, tone: 0.2 });
+    return b;
+  },
+  bossRoar() {
+    const b = makeBuffer(1.4);
+    tone(b, { dur: 1.3, from: 95, to: 70, type: 'saw', vol: 0.6, attack: 0.15, release: 0.5, vibRate: 9, vibDepth: 0.08 });
+    tone(b, { dur: 1.3, from: 142, to: 104, type: 'square', vol: 0.25, attack: 0.15, release: 0.5, vibRate: 11, vibDepth: 0.06 });
+    noiseBurst(b, { dur: 1.2, vol: 0.5, decay: 1.8, tone: 0.15, attack: 0.1 });
+    lowpass(b, 0.22);
+    return b;
+  },
+  bossSlam() {
+    const b = makeBuffer(1.0);
+    tone(b, { dur: 0.7, from: 80, to: 28, vol: 1, decay: 4 });
+    noiseBurst(b, { dur: 0.9, vol: 0.8, decay: 4, tone: 0.12 });
+    lowpass(b, 0.4);
+    return b;
+  },
+  splash() {
+    const b = makeBuffer(0.7);
+    noiseBurst(b, { dur: 0.6, vol: 0.9, decay: 6, tone: 0.5, attack: 0.01 });
+    for (const [s, f] of [[0.05, 900], [0.15, 1200], [0.24, 1500]]) tone(b, { start: s, dur: 0.06, from: f, to: f * 1.6, vol: 0.2, release: 0.03 });
+    lowpass(b, 0.6);
+    return b;
+  },
+  blower() {
+    const b = makeBuffer(0.25);
+    noiseBurst(b, { dur: 0.24, vol: 0.8, decay: 3, tone: 0.3, attack: 0.02 });
+    tone(b, { dur: 0.24, from: 180, to: 200, type: 'saw', vol: 0.1, release: 0.05 });
+    lowpass(b, 0.4);
+    return b;
+  },
+  sprintWarn() {
+    const b = makeBuffer(0.4);
+    tone(b, { dur: 0.35, from: 520, to: 900, type: 'saw', vol: 0.4, vibRate: 30, vibDepth: 0.05, release: 0.1 });
+    lowpass(b, 0.35);
+    return b;
+  },
+  sparkZap() {
+    const b = makeBuffer(0.45);
+    for (let i = 0; i < 6; i++) noiseBurst(b, { start: i * 0.06, dur: 0.04, vol: 0.7, decay: 60, tone: 0.9, high: true });
+    tone(b, { dur: 0.4, from: 1400, to: 300, type: 'square', vol: 0.15, release: 0.1 });
+    return b;
+  },
   zombieRise() {
     const b = makeBuffer(0.8);
     // Crumbling dirt: a few dull noise bursts

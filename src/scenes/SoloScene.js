@@ -1,6 +1,7 @@
 // SoloScene: single player zombie mode.
 //
-// Flow: startLevel -> zombies spawn in batches -> all killed -> completeLevel
+// Flow: startLevel -> zombies spawn in batches (plus a Brute every 5th level
+//       and sometimes a Golden Zombie) -> all killed -> completeLevel
 //       -> openShop (game paused) -> nextLevel -> startLevel ...
 // If health reaches 0 -> gameOver.
 //
@@ -9,32 +10,39 @@
 // drawn standing up from that point and depth sorted by y. Bullets travel
 // along the ground too, but their sprite is drawn GUN_HEIGHT pixels higher,
 // at the height of the gun.
+//
+// Helpers live in src/solo/: enemies (zombie types and specials), streak
+// (Rot Streak), powerups, weapons (special guns), hud and effects.
 import Phaser from 'phaser';
-import { SOLO, LEVEL, UPGRADES, upgradeCost, STORAGE_KEYS } from '../../shared/constants.js';
+import {
+  SOLO, LEVEL, UPGRADES, upgradeCost, STORAGE_KEYS,
+  STREAK, DODGE, ELITE, POWERUP, SPECIAL, SPECIAL_GUNS,
+} from '../../shared/constants.js';
 import { CHAR_ORIGIN_X, CHAR_ORIGIN_Y, GUN_ORIGIN_X, GUN_ORIGIN_Y, GUN_LENGTH, WALK_FRAMES } from '../textures.js';
 import { buildWorld, updateTreeFade, ySortDepth, DEPTH } from './world.js';
 import { Ambience } from './nature.js';
-import { hidePanel, showShop, showGameOver } from '../ui.js';
+import { hidePanel, showShop, showGameOver, showPauseMenu, setPauseButton } from '../ui.js';
 import { load, save } from '../storage.js';
 import { audio } from '../audio.js';
+import { settings } from '../settings.js';
+import { t } from '../i18n.js';
+import { KeyState } from '../controls.js';
+import { recordRun } from '../runs.js';
+import { RotStreak } from '../solo/streak.js';
+import { PowerUps } from '../solo/powerups.js';
+import { Arsenal } from '../solo/weapons.js';
+import { Hud } from '../solo/hud.js';
+import {
+  floatText, splat, gooSplat, stain, dirtBurst, explosion, shellCasing,
+  sparkleBurst, splash, leafSwirl,
+} from '../solo/effects.js';
+import {
+  chooseKind, rollElite, createZombie, destroyZombie, restoreTint, updateSpecial,
+  fleeTarget, digAway, startTunnelling, updateTunnel, updateElite, sparkyBurst,
+} from '../solo/enemies.js';
 
-const FONT = '"Trebuchet MS", "Segoe UI", Verdana, sans-serif';
-
-// Shared text style for the HUD: cream text with a thick brown outline.
-const HUD_TEXT = {
-  fontFamily: FONT,
-  fontSize: '20px',
-  fontStyle: 'bold',
-  color: '#fff3dc',
-  stroke: '#3b2414',
-  strokeThickness: 5,
-};
-
-const BLOOD_COLORS = [0xb3241b, 0x8a1a12, 0xd23a26];
-
-// How tall characters are on screen (used to place effects and text)
+// How tall the player is on screen (used to place effects and text)
 const PLAYER_HEIGHT = 50;
-const ZOMBIE_HEIGHT = 50 * SOLO.ZOMBIE_SCALE;
 
 // Crosshair mouse cursor (an inline SVG, hotspot in the middle). The dark
 // outline under the cream lines keeps it visible on any background.
@@ -67,18 +75,16 @@ export default class SoloScene extends Phaser.Scene {
     this.physics.resume();
     const world = buildWorld(this, W, H, { seed: 'solo', clear: [{ x: W / 2, y: H / 2, r: 200 }] });
     this.trees = world.trees;
-    // Everything that blocks walking (rocks + tree trunks), used for steering
-    // and spawn checks. Only rocks block bullets.
+    // Everything that blocks walking (rocks + tree trunks), used for spawn
+    // checks; simpler shapes (one circle per rock) for zombie steering.
     this.blockers = [...world.rocks, ...world.trunks];
-    // Simpler shapes for zombie steering (one circle per rock)
     this.steerAround = [...world.rockSteer, ...world.trunks];
     this.rockCircles = world.rocks; // three circles per rock, left to right
+    this.river = world.river;
 
     this.rocks = this.makeSolidGroup(world.rocks);
     this.trunks = this.makeSolidGroup(world.trunks);
-
     // The river: invisible rectangles over the water (bridges are left open)
-    this.river = world.river;
     this.water = this.physics.add.staticGroup();
     for (const r of this.river.blockRects()) {
       const zone = this.add.zone(r.x, r.y, r.w, r.h);
@@ -88,6 +94,9 @@ export default class SoloScene extends Phaser.Scene {
 
     // Leaves, butterflies, flowing water and the rest of the forest life
     this.ambience = new Ambience(this, world);
+
+    // Blood Moon: a faint red wash over the whole map (in world space)
+    this.bloodMoonTint = this.add.rectangle(0, 0, W, H, 0xb3241b, 1).setOrigin(0, 0).setAlpha(0).setDepth(DEPTH.SHADE + 0.2);
 
     // Run state (reset every time the scene starts)
     this.state = 'playing'; // 'playing' | 'levelEnd' | 'shop' | 'dead'
@@ -101,50 +110,96 @@ export default class SoloScene extends Phaser.Scene {
     this.nextShotAt = 0;
     this.aim = 0;
     this.recoil = 0;
+    this.dodgeUntil = 0;
+    this.dodgeReadyAt = 0;
+    this.invulnUntil = 0;
+    this.playerSlowUntil = 0;
+    this.hurtFlashUntil = 0;
+    this.nextFireDamageAt = 0;
+    this.nextGhostAt = 0;
+    this.nextBlowerSoundAt = 0;
+    this.inGoo = false;
+    this.frozen = false;
+    this.boss = null;
 
     // Player: origin at the feet, small circle body on the ground
     this.player = this.physics.add.image(W / 2, H / 2, 'player0_0');
     this.player.setOrigin(CHAR_ORIGIN_X, CHAR_ORIGIN_Y);
-    setCircleBody(this.player, SOLO.PLAYER_RADIUS);
+    this.setCircleBody(this.player, SOLO.PLAYER_RADIUS);
     this.player.setCollideWorldBounds(true);
     this.playerShadow = this.add.image(0, 0, 'shadow').setDepth(DEPTH.SHADOW);
     this.gun = this.add.image(0, 0, 'gun').setOrigin(GUN_ORIGIN_X, GUN_ORIGIN_Y);
+    // During a dodge roll this centred copy spins instead of the player
+    this.rollProxy = this.add.image(0, 0, 'player0_0').setVisible(false);
 
-    // Groups
-    this.bullets = this.physics.add.group({ defaultKey: 'bullet', maxSize: 60 });
+    // Groups and lists
+    this.bullets = this.physics.add.group({ defaultKey: 'bullet', maxSize: 120 });
     this.zombies = this.physics.add.group();
     this.coins = []; // plain images, moved by hand in updateCoins
+    this.lobs = []; // lobbed things in flight (pumpkins, boss rocks)
+    this.fires = []; // fire patches left by Blazing elites
+    this.puddles = []; // goo puddles left by Bloaters
+
     this.physics.add.overlap(this.bullets, this.zombies, this.onBulletHitZombie, null, this);
     this.physics.add.overlap(this.bullets, this.rocks, this.onBulletHitRock, null, this);
     this.physics.add.collider(this.player, [this.rocks, this.trunks, this.water]);
-    this.physics.add.collider(this.zombies, [this.rocks, this.trunks, this.water]);
+    this.physics.add.collider(this.zombies, [this.rocks, this.trunks]);
+    // Zombies being knocked back are allowed into the water (and drown)
+    this.physics.add.collider(this.zombies, this.water, null, (z) => !(z.knockUntil > this.time.now), this);
 
     // One graphics object draws every zombie's little health bar
     this.zombieBars = this.add.graphics().setDepth(DEPTH.EFFECT_HIGH - 1);
+
+    // Systems
+    this.streak = new RotStreak({
+      onTierUp: (tier) => {
+        this.hud.popup(`${t(`tier.${tier.key}`)}!`, tier.color);
+        if (tier.explosive) this.cameras.main.flash(250, 255, 90, 60);
+      },
+      onEnd: (count) => this.hud.popup(t('popup.streakEnd', { n: count }), '#fff3dc'),
+    });
+    this.powerups = new PowerUps(this, (kind) => this.applyInstantPowerup(kind));
+    this.arsenal = new Arsenal(this, (key) => this.gun.setTexture(key ? `gun_${key}` : 'gun'));
 
     // Camera follows the player's body (not the feet) and stays in the world
     const cam = this.cameras.main;
     cam.setBounds(0, 0, W, H);
     cam.startFollow(this.player, true, 0.15, 0.15, 0, PLAYER_HEIGHT / 2);
 
-    // Input. Captures are off so keys still work in text boxes elsewhere.
-    this.keys = this.input.keyboard.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT', false);
-    // If the tab loses focus while a key is held, the key-up never arrives.
-    const onBlur = () => this.input.keyboard.resetKeys();
-    window.addEventListener('blur', onBlur);
+    // Keyboard: rebindable keys from Settings > Controls (arrows always move).
+    // KeyState also clears held keys when the tab loses focus.
+    this.controls = new KeyState();
+    // Esc pauses (and unpauses) the game
+    this.paused = false;
+    const onEsc = (e) => {
+      if (e.code === 'Escape' && !e.repeat) this.togglePause();
+    };
+    window.addEventListener('keydown', onEsc);
 
     // Crosshair cursor over the game canvas while playing
     this.input.setDefaultCursor(CROSSHAIR_CURSOR);
 
     this.events.once('shutdown', () => {
-      window.removeEventListener('blur', onBlur);
+      this.controls.destroy();
+      setPauseButton(false);
+      window.removeEventListener('keydown', onEsc);
       this.input.setDefaultCursor(''); // back to the themed arrow from style.css
     });
 
-    this.createHud();
+    this.hud = new Hud(this);
+    // Pause button before the health bar (does the same as Esc)
+    setPauseButton(true, () => this.togglePause());
     this.updatePlayerVisuals(0, false);
     audio.playMusic('musicSolo');
     this.startLevel(1);
+  }
+
+  // Give a sprite a circular Arcade body of `radius` world pixels, centred
+  // on its origin (the feet). Arcade scales the body with the sprite, so
+  // divide by the scale first.
+  setCircleBody(sprite, radius) {
+    const r = radius / Math.abs(sprite.scaleX);
+    sprite.body.setCircle(r, sprite.displayOriginX - r, sprite.displayOriginY - r);
   }
 
   // Invisible static circle bodies for a list of {x, y, r} ground circles.
@@ -160,24 +215,99 @@ export default class SoloScene extends Phaser.Scene {
   }
 
   // -------------------------------------------------------------------------
+  // Pause (Esc): freezes the whole scene and shows the pause menu
+  // -------------------------------------------------------------------------
+  togglePause() {
+    if (this.paused) {
+      this.resumeGame();
+      return;
+    }
+    // Only mid-level: the shop and game over screens already stop the game,
+    // and the boss's freeze frame must finish first.
+    if ((this.state !== 'playing' && this.state !== 'levelEnd') || this.frozen) return;
+    this.paused = true;
+    this.pausedAt = performance.now();
+    setPauseButton(false);
+    // Pausing the scene stops its update loop, physics, tweens and timers
+    this.scene.pause();
+    this.input.setDefaultCursor(''); // normal menu cursor while paused
+    showPauseMenu({
+      onContinue: () => this.resumeGame(),
+      onMenu: () => {
+        this.paused = false;
+        hidePanel();
+        this.scene.start('MenuScene');
+      },
+    });
+  }
+
+  resumeGame() {
+    if (!this.paused) return;
+    this.paused = false;
+    hidePanel();
+    // The scene clock jumps ahead by the paused time when it resumes, so push
+    // every stored deadline forward by the same amount.
+    this.shiftTimers(performance.now() - this.pausedAt);
+    this.controls.endFrame(); // forget keys pressed while paused
+    this.input.setDefaultCursor(CROSSHAIR_CURSOR);
+    setPauseButton(true);
+    this.scene.resume();
+  }
+
+  // Move all absolute timestamps (cooldowns, deadlines) forward by ms.
+  // If you add a new "...At" / "...Until" timestamp, add it here too.
+  shiftTimers(ms) {
+    const shift = (obj, keys) => {
+      for (const k of keys) if (typeof obj[k] === 'number' && obj[k] > 0) obj[k] += ms;
+    };
+    shift(this, [
+      'nextShotAt', 'dodgeUntil', 'dodgeReadyAt', 'invulnUntil', 'playerSlowUntil',
+      'hurtFlashUntil', 'nextFireDamageAt', 'nextGhostAt', 'nextBlowerSoundAt',
+    ]);
+    for (const z of this.zombies.getChildren()) {
+      shift(z, [
+        'nextBiteAt', 'stateEnds', 'nextDashAt', 'nextSlamAt', 'nextThrowAt', 'escapeAt',
+        'knockUntil', 'unstickUntil', 'stuckCheckAt', 'nextTrailAt', 'nextParticleAt',
+        'nextSparkleAt', 'nextClodAt',
+      ]);
+    }
+    for (const h of [...this.fires, ...this.puddles]) shift(h, ['until']);
+    for (const b of this.bullets.getChildren()) if (b.active) shift(b, ['dieAt']);
+  }
+
+  // -------------------------------------------------------------------------
   // Main loop
   // -------------------------------------------------------------------------
   update(time, delta) {
+    if (this.frozen) return; // freeze frame on the boss's killing blow
     this.ambience.update(time, delta); // the forest stays alive even in the shop
-    if (this.state === 'shop' || this.state === 'dead') return;
+    if (this.state === 'shop' || this.state === 'dead') {
+      this.controls.endFrame();
+      return;
+    }
 
+    this.streak.update(delta);
+    this.powerups.update(delta, time, this.player);
+    this.arsenal.update(delta, time, this.player);
     this.updatePlayer(time, delta);
-    this.updateZombies(time);
+    this.updateZombies(time, delta);
     this.updateBullets(time);
+    this.updateLobs(delta);
+    this.updateHazards(time);
     this.updateCoins(delta);
     updateTreeFade(this.trees, [this.player]);
     this.drawZombieBars();
-    this.updateHud();
+    this.hud.update(this.hudState(time));
+    this.controls.endFrame();
 
-    // Level is done when every zombie has spawned and none are left alive
-    if (this.state === 'playing' && this.spawned >= this.levelTotal && this.zombies.getLength() === 0) {
-      this.completeLevel();
-    }
+    // Level is done when everything has spawned and nothing required is alive
+    const allSpawned = this.regularSpawned >= this.regularTotal && (!this.isBossLevel || this.bossSpawned);
+    if (this.state === 'playing' && allSpawned && this.requiredAlive() === 0) this.completeLevel();
+  }
+
+  // Zombies that must die to finish the level (golden zombies are optional)
+  requiredAlive() {
+    return this.zombies.getChildren().filter((z) => !z.bonus).length;
   }
 
   // -------------------------------------------------------------------------
@@ -198,12 +328,9 @@ export default class SoloScene extends Phaser.Scene {
   }
 
   updatePlayer(time, delta) {
-    const k = this.keys;
-    const dx = (k.D.isDown || k.RIGHT.isDown ? 1 : 0) - (k.A.isDown || k.LEFT.isDown ? 1 : 0);
-    const dy = (k.S.isDown || k.DOWN.isDown ? 1 : 0) - (k.W.isDown || k.UP.isDown ? 1 : 0);
-    const len = Math.hypot(dx, dy) || 1; // normalise so diagonals are not faster
-    const speed = this.playerSpeed();
-    this.player.setVelocity((dx / len) * speed, (dy / len) * speed);
+    const c = this.controls;
+    const dx = (c.isDown('right') ? 1 : 0) - (c.isDown('left') ? 1 : 0);
+    const dy = (c.isDown('down') ? 1 : 0) - (c.isDown('up') ? 1 : 0);
 
     // Aim from the hand to the mouse. Convert the mouse to world space every
     // frame because the camera moves even when the mouse does not.
@@ -211,17 +338,30 @@ export default class SoloScene extends Phaser.Scene {
     const world = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
     const hand = this.handPosition();
     this.aim = Math.atan2(world.y - hand.y, world.x - hand.x);
-
     this.recoil = Math.max(0, this.recoil - delta * 0.04);
-    this.updatePlayerVisuals(time, dx !== 0 || dy !== 0);
 
-    if (pointer.leftButtonDown() && time >= this.nextShotAt) {
-      this.nextShotAt = time + SOLO.FIRE_RATE_MS;
-      this.shoot();
+    const dodging = time < this.dodgeUntil;
+    if (dodging) {
+      this.updateDodge(time);
+      return; // no steering or shooting mid-roll
     }
+    if (this.rollProxy.visible) this.endDodgeVisuals();
+
+    let speed = this.playerSpeed();
+    if (time < this.playerSlowUntil) speed *= ELITE.FROSTY.SLOW_MULT;
+    if (this.inGoo) speed *= SPECIAL.BLOATER.SLOW_MULT;
+    const len = Math.hypot(dx, dy) || 1; // normalise so diagonals are not faster
+    this.player.setVelocity((dx / len) * speed, (dy / len) * speed);
+
+    if (this.controls.justPressed('dodge') && time >= this.dodgeReadyAt) {
+      this.startDodge(dx, dy, time);
+      return;
+    }
+    this.updatePlayerVisuals(time, dx !== 0 || dy !== 0);
+    this.handleFiring(time, pointer, world);
   }
 
-  // Walk frames, facing, shadow and the gun that follows the aim.
+  // Walk frames, facing, tint, shadow and the gun that follows the aim.
   updatePlayerVisuals(time, moving) {
     const p = this.player;
     const frame = moving ? Math.floor(time / SOLO.WALK_FRAME_MS) % WALK_FRAMES : 0;
@@ -230,6 +370,11 @@ export default class SoloScene extends Phaser.Scene {
     p.setFlipX(facingLeft);
     p.setDepth(ySortDepth(p.y));
     this.playerShadow.setPosition(p.x, p.y);
+    // Red flash when hurt, icy blue while slowed by a Frosty elite
+    if (time < this.hurtFlashUntil) p.setTint(0xff7060);
+    else if (time < this.playerSlowUntil) p.setTint(0xbfe8ff);
+    else if (this.inGoo) p.setTint(0xd8f58a);
+    else p.clearTint();
 
     const hand = this.handPosition();
     this.gun.setPosition(hand.x - Math.cos(this.aim) * this.recoil, hand.y - Math.sin(this.aim) * this.recoil);
@@ -238,47 +383,230 @@ export default class SoloScene extends Phaser.Scene {
     this.gun.setDepth(p.depth + (Math.sin(this.aim) < -0.5 ? -0.5 : 0.5));
   }
 
-  shoot() {
+  // --- Dodge roll ----------------------------------------------------------
+  startDodge(dx, dy, time) {
+    const a = dx || dy ? Math.atan2(dy, dx) : this.aim;
+    this.dodgeUntil = time + DODGE.DURATION_MS;
+    this.invulnUntil = this.dodgeUntil + DODGE.EXTRA_IFRAMES_MS;
+    this.dodgeReadyAt = time + DODGE.COOLDOWN_MS;
+    this.player.setVelocity(Math.cos(a) * DODGE.SPEED, Math.sin(a) * DODGE.SPEED);
+    audio.play('dodge');
+    dirtBurst(this, this.player.x, this.player.y, false, 4);
+
+    // The real player sprite hides; a centred copy does the somersault
+    const left = Math.cos(a) < 0;
+    this.player.setVisible(false);
+    this.gun.setVisible(false);
+    this.rollProxy.setTexture(this.player.texture.key).setFlipX(left).setAngle(0).setVisible(true);
+    this.tweens.add({ targets: this.rollProxy, angle: left ? -360 : 360, duration: DODGE.DURATION_MS });
+    this.updateDodge(time);
+  }
+
+  updateDodge(time) {
+    const p = this.player;
+    // Centre of the body is about half the height above the feet
+    this.rollProxy.setPosition(p.x, p.y - 23).setDepth(ySortDepth(p.y));
+    this.playerShadow.setPosition(p.x, p.y);
+    if (time >= this.nextGhostAt) {
+      this.nextGhostAt = time + 45;
+      const ghost = this.add
+        .image(this.rollProxy.x, this.rollProxy.y, this.rollProxy.texture.key)
+        .setFlipX(this.rollProxy.flipX)
+        .setAngle(this.rollProxy.angle)
+        .setTintFill(0xfff3dc)
+        .setAlpha(0.45)
+        .setDepth(this.rollProxy.depth - 0.1);
+      this.tweens.add({ targets: ghost, alpha: 0, duration: 220, onComplete: () => ghost.destroy() });
+    }
+  }
+
+  endDodgeVisuals() {
+    this.rollProxy.setVisible(false);
+    this.player.setVisible(true);
+    this.gun.setVisible(true);
+  }
+
+  // --- Shooting --------------------------------------------------------------
+  handleFiring(time, pointer, world) {
+    if (!pointer.leftButtonDown()) return;
+    const key = this.arsenal.key;
+    if (key === 'blower') {
+      if (time >= this.nextShotAt) {
+        this.nextShotAt = time + SPECIAL_GUNS.blower.tickMs;
+        this.fireBlower(time);
+      }
+      return;
+    }
+    if (time < this.nextShotAt) return;
+    const rateMult = this.streak.fireRateMult() * (this.powerups.isActive('overclock') ? 2 : 1);
+    const base = key ? SPECIAL_GUNS[key].fireMs : SOLO.FIRE_RATE_MS;
+    this.nextShotAt = time + base / rateMult;
+    if (key === 'pumpkin') this.firePumpkin(world);
+    else this.fireBullet(key === 'pinecone' ? 'pinecone' : 'normal');
+  }
+
+  muzzlePosition() {
     const hand = this.handPosition();
-    const cos = Math.cos(this.aim);
-    const sin = Math.sin(this.aim);
-    // Muzzle on screen (gun height) and its matching point on the ground
-    const mx = hand.x + cos * GUN_LENGTH;
-    const my = hand.y + sin * GUN_LENGTH;
+    return { x: hand.x + Math.cos(this.aim) * GUN_LENGTH, y: hand.y + Math.sin(this.aim) * GUN_LENGTH };
+  }
+
+  muzzleFlash(x, y, scale = 1.8) {
+    const flash = this.add.image(x, y, 'dot').setTint(0xfff27a).setScale(scale).setDepth(DEPTH.EFFECT_HIGH);
+    this.tweens.add({ targets: flash, scale: scale * 0.2, alpha: 0, duration: 80, onComplete: () => flash.destroy() });
+  }
+
+  // Normal bullets and pinecones (which bounce off rocks)
+  fireBullet(kind) {
+    const pine = kind === 'pinecone';
+    const m = this.muzzlePosition();
     const angle = this.aim + Phaser.Math.FloatBetween(-SOLO.BULLET_SPREAD, SOLO.BULLET_SPREAD);
-
-    const bullet = this.bullets.get(mx, my);
-    if (!bullet) return; // pool is full (should not happen)
-    bullet.enableBody(true, mx, my, true, true);
+    const texture = pine ? 'pinecone' : 'bullet';
+    const b = this.bullets.get(m.x, m.y, texture);
+    if (!b) return; // pool is full (should not happen)
+    b.setTexture(texture);
+    b.enableBody(true, m.x, m.y, true, true);
     // The body sits GUN_HEIGHT below the sprite, on the ground
-    bullet.body.setCircle(4, 4, SOLO.GUN_HEIGHT);
-    bullet.setRotation(angle);
-    bullet.body.setVelocity(Math.cos(angle) * SOLO.BULLET_SPEED, Math.sin(angle) * SOLO.BULLET_SPEED);
-    bullet.dieAt = this.time.now + SOLO.BULLET_LIFETIME_MS;
-    bullet.damage = this.gunDamage();
-    bullet.setDepth(ySortDepth(my + SOLO.GUN_HEIGHT) + 1);
+    const r = pine ? 5 : 4;
+    b.body.setCircle(r, b.displayOriginX - r, b.displayOriginY - r + SOLO.GUN_HEIGHT);
+    const speed = pine ? SPECIAL_GUNS.pinecone.speed : SOLO.BULLET_SPEED;
+    b.body.setVelocity(Math.cos(angle) * speed, Math.sin(angle) * speed);
+    b.setRotation(angle);
+    b.isBullet = true;
+    b.dieAt = this.time.now + SOLO.BULLET_LIFETIME_MS * (pine ? 1.6 : 1);
+    b.damage = Math.round(this.gunDamage() * (pine ? SPECIAL_GUNS.pinecone.damageMult : 1));
+    b.pierce = this.streak.pierce();
+    b.bounces = pine ? SPECIAL_GUNS.pinecone.bounces : 0;
+    b.explosive = this.streak.explosive();
+    b.hitSet = new Set();
+    b.setDepth(ySortDepth(m.y + SOLO.GUN_HEIGHT) + 1);
 
-    audio.play('shoot');
+    audio.play('shoot', pine ? { rate: 0.8 } : undefined);
     this.recoil = 4;
+    this.muzzleFlash(m.x, m.y);
+    const hand = this.handPosition();
+    shellCasing(this, hand.x, hand.y, this.aim, this.player.y + 2);
+    if (pine) this.arsenal.spend();
+  }
 
-    // Muzzle flash
-    const flash = this.add.image(mx, my, 'dot').setTint(0xfff27a).setScale(1.8).setDepth(DEPTH.EFFECT_HIGH);
-    this.tweens.add({ targets: flash, scale: 0.4, alpha: 0, duration: 80, onComplete: () => flash.destroy() });
+  // Pumpkin Launcher: lob an exploding pumpkin at the crosshair
+  firePumpkin(world) {
+    const cfg = SPECIAL_GUNS.pumpkin;
+    const p = this.player;
+    // The crosshair points at body height; the pumpkin lands on the ground below it
+    const tx = world.x;
+    const ty = Phaser.Math.Clamp(world.y + SOLO.GUN_HEIGHT, SOLO.WORLD_TOP_MARGIN, SOLO.WORLD_HEIGHT - 10);
+    const dist = Math.hypot(tx - p.x, ty - p.y);
+    this.lob({
+      texture: 'pumpkin',
+      scale: 1.3,
+      fromX: p.x,
+      fromY: p.y,
+      startHeight: SOLO.GUN_HEIGHT,
+      toX: tx,
+      toY: ty,
+      duration: Math.max(250, (dist / cfg.flightSpeed) * 1000),
+      arc: 50 + dist * 0.18,
+      spin: 7,
+      onLand: (x, y) => this.explode(x, y, cfg.radius, this.gunDamage() * cfg.damageMult, 320),
+    });
+    const m = this.muzzlePosition();
+    this.muzzleFlash(m.x, m.y, 2.6);
+    audio.play('shoot', { rate: 0.5, volume: 1.4 });
+    this.recoil = 8;
+    this.arsenal.spend();
+  }
+
+  // Leaf Blower: damages and shoves every zombie in a cone in front of you
+  fireBlower(time) {
+    const cfg = SPECIAL_GUNS.blower;
+    const half = Phaser.Math.DegToRad(cfg.coneDeg / 2);
+    const p = this.player;
+    for (const z of this.zombies.getChildren().slice()) {
+      if (!this.targetable(z)) continue;
+      const d = Math.hypot(z.x - p.x, z.y - p.y);
+      if (d > cfg.range + z.def.radius) continue;
+      const diff = Phaser.Math.Angle.Wrap(Math.atan2(z.y - p.y, z.x - p.x) - this.aim);
+      if (Math.abs(diff) > half) continue;
+      this.knock(z, this.aim, cfg.push, cfg.pushMs);
+      this.damageZombie(z, this.gunDamage() * cfg.damageMult, this.aim, { quiet: true });
+    }
+    // Leaves streaming out of the nozzle
+    const m = this.muzzlePosition();
+    const colors = [0xe0582a, 0xf2b33d, 0xb8561a, 0xffa040];
+    for (let i = 0; i < 4; i++) {
+      const a = this.aim + Phaser.Math.FloatBetween(-half, half);
+      const r = cfg.range * Phaser.Math.FloatBetween(0.6, 1);
+      const leaf = this.add.image(m.x, m.y, 'leaf').setTint(Phaser.Utils.Array.GetRandom(colors)).setDepth(DEPTH.EFFECT_HIGH);
+      this.tweens.add({
+        targets: leaf,
+        x: m.x + Math.cos(a) * r,
+        y: m.y + Math.sin(a) * r,
+        angle: Phaser.Math.Between(-400, 400),
+        alpha: 0,
+        duration: 320,
+        onComplete: () => leaf.destroy(),
+      });
+    }
+    if (time >= this.nextBlowerSoundAt) {
+      this.nextBlowerSoundAt = time + 200;
+      audio.play('blower');
+    }
+    this.recoil = 2;
+    this.arsenal.spend();
+  }
+
+  // Something thrown in an arc (pumpkins, the Brute's rocks)
+  lob(o) {
+    const sprite = this.add.image(o.fromX, o.fromY - o.startHeight, o.texture).setScale(o.scale || 1);
+    const shadow = this.add.image(o.fromX, o.fromY, 'shadow').setDepth(DEPTH.SHADOW).setScale(0.6);
+    this.lobs.push({ ...o, sprite, shadow, t: 0 });
+  }
+
+  updateLobs(delta) {
+    this.lobs = this.lobs.filter((l) => {
+      l.t = Math.min(1, l.t + delta / l.duration);
+      const x = Phaser.Math.Linear(l.fromX, l.toX, l.t);
+      const groundY = Phaser.Math.Linear(l.fromY, l.toY, l.t);
+      const height = l.startHeight * (1 - l.t) + l.arc * 4 * l.t * (1 - l.t);
+      l.sprite.setPosition(x, groundY - height).setDepth(ySortDepth(groundY) + 1);
+      l.sprite.rotation += (l.spin * delta) / 1000;
+      l.shadow.setPosition(x, groundY).setScale(0.6 * (1 - Math.min(0.6, height / 300)));
+      if (l.t < 1) return true;
+      l.sprite.destroy();
+      l.shadow.destroy();
+      l.onLand(l.toX, l.toY);
+      return false;
+    });
+  }
+
+  // Damage (with falloff) and shove every zombie near (x, y)
+  explode(x, y, radius, damage, knockSpeed) {
+    explosion(this, x, y, radius);
+    audio.play('explosion', knockSpeed ? undefined : { volume: 0.35, rate: 1.4 });
+    for (const z of this.zombies.getChildren().slice()) {
+      if (!this.targetable(z)) continue;
+      const d = Math.hypot(z.x - x, z.y - y);
+      if (d > radius + z.def.radius) continue;
+      const angle = Math.atan2(z.y - y, z.x - x);
+      if (knockSpeed) this.knock(z, angle, knockSpeed, 220);
+      this.damageZombie(z, damage * (1 - 0.6 * Math.min(1, d / radius)), angle, { quiet: true });
+    }
   }
 
   hurtPlayer(damage) {
     if (this.state !== 'playing' && this.state !== 'levelEnd') return;
+    if (this.time.now < this.invulnUntil) return; // dodge rolls dodge everything
     this.hp = Math.max(0, this.hp - damage);
-    this.cameras.main.shake(140, 0.006);
-    this.player.setTint(0xff7060);
-    this.time.delayedCall(120, () => this.player.clearTint());
-    this.floatText(this.player.x, this.player.y - PLAYER_HEIGHT - 6, `-${damage}`, '#ff5a4a');
+    if (settings.get('screenShake')) this.cameras.main.shake(140, 0.006);
+    this.hurtFlashUntil = this.time.now + 120;
+    if (settings.get('damageNumbers')) floatText(this, this.player.x, this.player.y - PLAYER_HEIGHT - 6, `-${Math.round(damage)}`, '#ff5a4a');
     audio.play('playerHurt');
+    this.streak.onHurt();
     if (this.hp <= 0) this.gameOver();
   }
 
   // -------------------------------------------------------------------------
-  // Bullets
+  // Bullets and damage
   // -------------------------------------------------------------------------
   updateBullets(time) {
     const W = SOLO.WORLD_WIDTH;
@@ -293,29 +621,55 @@ export default class SoloScene extends Phaser.Scene {
     }
   }
 
+  // Can this zombie be hit right now?
+  targetable(z) {
+    return z.active && !z.dead && !z.emerging && !z.underground && !z.leaving;
+  }
+
   onBulletHitZombie(bullet, zombie) {
     // Arcade passes group members in the same order as the groups given to
     // overlap(), but guard anyway in case they arrive swapped.
-    if (bullet.texture.key !== 'bullet') [bullet, zombie] = [zombie, bullet];
-    if (!bullet.active || !zombie.active) return;
+    if (!bullet.isBullet) [bullet, zombie] = [zombie, bullet];
+    if (!bullet.active || !this.targetable(zombie) || bullet.hitSet.has(zombie)) return;
+    bullet.hitSet.add(zombie);
+    // Piercing bullets (Feral streak) keep going through one more zombie
+    if (bullet.pierce > 0) bullet.pierce--;
+    else bullet.disableBody(true, true);
 
-    bullet.disableBody(true, true);
-    zombie.hp -= bullet.damage;
-
-    // Tiny knockback, white hit flash, number and blood (at body height)
-    zombie.x += Math.cos(bullet.rotation) * 3;
-    zombie.y += Math.sin(bullet.rotation) * 3;
-    zombie.setTintFill(0xffffff);
-    this.time.delayedCall(60, () => zombie.active && zombie.clearTint());
-    this.floatText(zombie.x, zombie.y - ZOMBIE_HEIGHT - 4, String(bullet.damage), '#ffffff');
-    this.splat(zombie.x, zombie.y - ZOMBIE_HEIGHT * 0.45, bullet.rotation, 4, false);
-
-    if (zombie.hp <= 0) this.killZombie(zombie, bullet.rotation);
-    else audio.play('zombieHit');
+    if (!zombie.boss) {
+      zombie.x += Math.cos(bullet.rotation) * 3; // tiny knockback
+      zombie.y += Math.sin(bullet.rotation) * 3;
+    }
+    const gx = bullet.body.center.x;
+    const gy = bullet.body.center.y;
+    this.damageZombie(zombie, bullet.damage, bullet.rotation);
+    // ROT GOD streak: every hit also explodes a little
+    if (bullet.explosive) this.explode(gx, gy, STREAK.EXPLOSIVE_RADIUS, bullet.damage * STREAK.EXPLOSIVE_DAMAGE_MULT, 0);
   }
 
-  onBulletHitRock(bullet) {
+  onBulletHitRock(bullet, rock) {
+    if (!bullet.isBullet) [bullet, rock] = [rock, bullet];
     if (!bullet.active) return;
+    const c = bullet.body.center;
+    // Pinecones bounce: reflect the velocity off the rock's surface
+    if (bullet.bounces > 0) {
+      const len = Math.hypot(c.x - rock.x, c.y - rock.y) || 1;
+      const nx = (c.x - rock.x) / len;
+      const ny = (c.y - rock.y) / len;
+      const v = bullet.body.velocity;
+      const dot = v.x * nx + v.y * ny;
+      if (dot < 0) {
+        v.x -= 2 * dot * nx;
+        v.y -= 2 * dot * ny;
+        bullet.bounces--;
+        bullet.setRotation(Math.atan2(v.y, v.x));
+        bullet.x += nx * 6;
+        bullet.y += ny * 6;
+        bullet.hitSet.clear(); // can hit the same zombie again after a bounce
+        audio.play('zombieHit', { rate: 2.2, volume: 0.3 });
+      }
+      return;
+    }
     bullet.disableBody(true, true);
     // Little puff of stone dust where the bullet was drawn
     for (let i = 0; i < 3; i++) {
@@ -330,6 +684,44 @@ export default class SoloScene extends Phaser.Scene {
         duration: 220,
         onComplete: () => dust.destroy(),
       });
+    }
+  }
+
+  /**
+   * Hurt a zombie. Returns true if it died.
+   * opts.quiet: no hit sound (for rapid hits like the leaf blower)
+   */
+  damageZombie(z, amount, angle, opts = {}) {
+    if (!this.targetable(z)) return false;
+    // Rot Shot: one-hit kills, except bosses and golden zombies (double damage)
+    if (this.powerups.isActive('rotshot')) amount = z.boss || z.bonus ? amount * 2 : z.hp;
+    amount = Math.max(1, Math.round(amount));
+    z.hp -= amount;
+
+    z.setTintFill(0xffffff); // hit flash
+    this.time.delayedCall(60, () => z.active && !z.dead && restoreTint(z));
+    if (settings.get('damageNumbers')) floatText(this, z.x, z.y - z.height - 4, String(amount), '#ffffff');
+    const bodyY = z.y - z.height * 0.45;
+    if (z.kind === 'bloater') gooSplat(this, z.x, bodyY, 4);
+    else splat(this, z.x, bodyY, angle, 4);
+
+    if (z.hp <= 0) {
+      this.killZombie(z, angle, opts);
+      return true;
+    }
+    if (!opts.quiet) audio.play('zombieHit');
+    return false;
+  }
+
+  // Shove a zombie. While shoved it may slide into the river and drown.
+  knock(z, angle, speed, ms) {
+    if (z.boss || z.bonus || !this.targetable(z)) return;
+    z.knockUntil = this.time.now + ms;
+    z.knockVx = Math.cos(angle) * speed;
+    z.knockVy = Math.sin(angle) * speed;
+    if (z.state === 'dash' || z.state === 'windup') {
+      z.state = 'chase';
+      z.setScale(z.def.scale);
     }
   }
 
@@ -355,7 +747,7 @@ export default class SoloScene extends Phaser.Scene {
       if (Math.abs(b.x - z.x) + Math.abs(b.x - p.x) < Math.abs(best.x - z.x) + Math.abs(best.x - p.x)) best = b;
     }
     const clearance = river.half(best.x) + 45;
-    if (Math.abs(z.x - best.x) < best.half - SOLO.ZOMBIE_RADIUS) {
+    if (Math.abs(z.x - best.x) < best.half - z.def.radius) {
       // Lined up with the walkway: walk straight across to the far side
       return { x: best.x, y: river.center(best.x) + pSide * clearance };
     }
@@ -364,39 +756,53 @@ export default class SoloScene extends Phaser.Scene {
   }
 
   // -------------------------------------------------------------------------
-  // Zombies
+  // Spawning
   // -------------------------------------------------------------------------
   spawnBatch() {
     if (this.state !== 'playing') return;
-    const room = LEVEL.maxAlive(this.level) - this.zombies.getLength();
-    const left = this.levelTotal - this.spawned;
+    const room = LEVEL.maxAlive(this.level) - this.requiredAlive();
+    const left = this.regularTotal - this.regularSpawned;
     const count = Math.min(LEVEL.spawnBatch(this.level), room, left);
     for (let i = 0; i < count; i++) this.spawnZombie();
   }
 
-  spawnZombie() {
-    // Try a few spots so a zombie never appears inside a rock or tree
+  spawnZombie(kind = chooseKind(this.level)) {
+    // Try a few spots so a zombie never appears inside a rock, tree or river
     let pos = this.pickSpawnPoint();
     for (let i = 0; i < 10 && this.hitsBlocker(pos.x, pos.y, SOLO.ZOMBIE_RADIUS + 4); i++) {
       pos = this.pickSpawnPoint();
     }
-    const z = this.zombies.create(pos.x, pos.y, 'zombie_0');
-    z.setOrigin(CHAR_ORIGIN_X, CHAR_ORIGIN_Y).setScale(SOLO.ZOMBIE_SCALE);
-    setCircleBody(z, SOLO.ZOMBIE_RADIUS);
-    z.setCollideWorldBounds(true);
-    z.setFlipX(this.player.x < pos.x); // face the player while rising
-    z.shadow = this.add.image(pos.x, pos.y, 'shadow').setDepth(DEPTH.SHADOW).setScale(SOLO.ZOMBIE_SCALE);
+    const z = createZombie(this, kind, pos.x, pos.y, rollElite(this.level, this.bloodMoon));
+    this.regularSpawned++;
+    if (kind === 'digger') startTunnelling(this, z);
+    else this.riseFromGround(z);
+    return z;
+  }
 
-    z.hp = LEVEL.zombieHealth(this.level);
-    z.maxHp = z.hp;
-    // A little speed variety stops them moving in perfect lockstep
-    z.speed = LEVEL.zombieSpeed(this.level) * Phaser.Math.FloatBetween(0.9, 1.1);
-    z.damage = LEVEL.zombieDamage(this.level);
-    z.nextBiteAt = 0;
-    z.wobble = Phaser.Math.FloatBetween(0, 1000);
+  spawnBoss() {
+    if (this.state !== 'playing' || this.bossSpawned) return;
+    let pos = this.findVisibleSpawnPoint() || this.findSpawnPoint();
+    for (let i = 0; i < 10 && this.hitsBlocker(pos.x, pos.y, SPECIAL.BRUTE.RADIUS + 10); i++) {
+      pos = this.findVisibleSpawnPoint() || this.findSpawnPoint();
+    }
+    const z = createZombie(this, 'brute', pos.x, pos.y);
+    z.nextThrowAt = this.time.now + 3000;
+    this.boss = z;
+    this.bossSpawned = true;
+    this.riseFromGround(z, 1400);
+    audio.play('bossRoar');
+    this.hud.popup(t('popup.brute'), '#ff6a5a');
+  }
 
-    this.spawned++;
+  spawnGolden() {
+    if (this.state !== 'playing') return;
+    const pos = this.findVisibleSpawnPoint() || this.findSpawnPoint();
+    if (this.hitsBlocker(pos.x, pos.y, 18)) return; // rare: try again next level
+    const z = createZombie(this, 'golden', pos.x, pos.y);
+    z.escapeAt = this.time.now + SOLO.ZOMBIE_RISE_MS + SPECIAL.GOLDEN.ESCAPE_MS;
     this.riseFromGround(z);
+    sparkleBurst(this, pos.x, pos.y - 20, 0xffd970, 14);
+    floatText(this, pos.x, pos.y - z.height - 10, t('float.golden'), '#ffd970', 20);
   }
 
   // Most zombies appear just off screen; some rise up in plain view (but not
@@ -414,23 +820,72 @@ export default class SoloScene extends Phaser.Scene {
   findVisibleSpawnPoint() {
     const view = this.cameras.main.worldView;
     const pad = 50;
+    const zh = 50 * SOLO.ZOMBIE_SCALE;
     for (let i = 0; i < 15; i++) {
       const x = Phaser.Math.Between(view.x + pad, view.right - pad);
       // Feet low enough that the whole body (drawn upward) is on screen
-      const y = Phaser.Math.Between(Math.max(view.y + pad + ZOMBIE_HEIGHT, SOLO.WORLD_TOP_MARGIN + 20), view.bottom - pad);
+      const y = Phaser.Math.Between(Math.max(view.y + pad + zh, SOLO.WORLD_TOP_MARGIN + 20), view.bottom - pad);
       const farEnough = Math.hypot(x - this.player.x, y - this.player.y) >= SOLO.SPAWN_IN_VIEW_MIN_DIST;
       if (farEnough && !this.hitsBlocker(x, y, SOLO.ZOMBIE_RADIUS + 4)) return { x, y };
     }
     return null;
   }
 
+  // Pick a random point just outside the camera view (but inside the world).
+  findSpawnPoint() {
+    const W = SOLO.WORLD_WIDTH;
+    const H = SOLO.WORLD_HEIGHT;
+    const edge = 30;
+    const m = SOLO.SPAWN_MARGIN;
+    const zh = 50 * SOLO.ZOMBIE_SCALE;
+    const view = this.cameras.main.worldView;
+
+    const sides = [];
+    if (view.x - m > edge) sides.push('left');
+    if (view.right + m < W - edge) sides.push('right');
+    if (view.y - m > edge) sides.push('top');
+    // Characters stand upward from their feet, so spawn a bit further below
+    // the view to keep the whole body hidden.
+    if (view.bottom + m + zh < H - edge) sides.push('bottom');
+
+    if (sides.length > 0) {
+      const side = Phaser.Utils.Array.GetRandom(sides);
+      let x;
+      let y;
+      if (side === 'left' || side === 'right') {
+        x = side === 'left' ? view.x - m : view.right + m;
+        y = Phaser.Math.Between(view.y - m, view.bottom + m);
+      } else {
+        y = side === 'top' ? view.y - m : view.bottom + m + zh;
+        x = Phaser.Math.Between(view.x - m, view.right + m);
+      }
+      return {
+        x: Phaser.Math.Clamp(x, edge, W - edge),
+        y: Phaser.Math.Clamp(y, SOLO.WORLD_TOP_MARGIN + 20, H - edge),
+      };
+    }
+
+    // The screen is bigger than the world: just spawn far from the player.
+    let best = { x: edge, y: SOLO.WORLD_TOP_MARGIN + 20 };
+    let bestDist = -1;
+    for (let i = 0; i < 12; i++) {
+      const p = { x: Phaser.Math.Between(edge, W - edge), y: Phaser.Math.Between(SOLO.WORLD_TOP_MARGIN + 20, H - edge) };
+      const d = Phaser.Math.Distance.Between(p.x, p.y, this.player.x, this.player.y);
+      if (d > bestDist) {
+        best = p;
+        bestDist = d;
+      }
+    }
+    return best;
+  }
+
   // The zombie climbs out of the ground: only the part above the ground line
   // is shown (a crop that grows), with dirt flying up. It cannot move, bite
   // or be shot until it is fully out.
-  riseFromGround(z) {
+  riseFromGround(z, duration = SOLO.ZOMBIE_RISE_MS) {
     const groundY = z.y;
     const feetRow = CHAR_ORIGIN_Y * z.frame.height; // texture row of the feet
-    const s = SOLO.ZOMBIE_SCALE;
+    const s = z.def.scale;
     z.emerging = true;
     z.body.enable = false;
     z.setDepth(ySortDepth(groundY));
@@ -444,17 +899,18 @@ export default class SoloScene extends Phaser.Scene {
       z.y = groundY + Math.max(0, feetRow - h) * s;
       z.rotation = Math.sin(rise.t * 40) * 0.12 * (1 - rise.t); // struggle
       z.shadow.setScale(s * rise.t);
+      z.aura?.setPosition(z.x, groundY).setAlpha(rise.t);
     };
     apply();
 
-    this.dirtBurst(z.x, groundY, true);
-    this.time.delayedCall(SOLO.ZOMBIE_RISE_MS * 0.5, () => z.active && this.dirtBurst(z.x, groundY, false));
+    dirtBurst(this, z.x, groundY, true, z.boss ? 16 : 7);
+    this.time.delayedCall(duration * 0.5, () => z.active && dirtBurst(this, z.x, groundY, false));
     if (this.cameras.main.worldView.contains(z.x, groundY)) audio.play('zombieRise');
 
     this.tweens.add({
       targets: rise,
       t: 1,
-      duration: SOLO.ZOMBIE_RISE_MS,
+      duration,
       ease: 'Sine.easeOut',
       onUpdate: () => z.active && apply(),
       onComplete: () => {
@@ -469,244 +925,331 @@ export default class SoloScene extends Phaser.Scene {
     });
   }
 
-  // Clods of dirt thrown up around a spot on the ground. `mound` also
-  // leaves a dark patch of churned earth that fades away.
-  dirtBurst(x, y, mound) {
-    const colors = [0x8a5a2f, 0x6b4220, 0xb8743a];
-    for (let i = 0; i < 7; i++) {
-      const clod = this.add
-        .image(x + Phaser.Math.Between(-10, 10), y - 2, 'dot')
-        .setTint(Phaser.Utils.Array.GetRandom(colors))
-        .setScale(Phaser.Math.FloatBetween(0.4, 0.8))
-        .setDepth(ySortDepth(y) + 1);
-      const dx = Phaser.Math.Between(-28, 28);
-      const peak = Phaser.Math.Between(14, 34);
-      const time = Phaser.Math.Between(320, 480);
-      this.tweens.add({ targets: clod, x: clod.x + dx, duration: time });
-      this.tweens.add({
-        targets: clod,
-        y: y - peak,
-        duration: time / 2,
-        ease: 'Quad.easeOut',
-        yoyo: true, // up, then back down
-        onComplete: () => clod.destroy(),
-      });
-    }
-    if (mound) {
-      const patch = this.add
-        .image(x, y, 'dot')
-        .setTint(0x5a3416)
-        .setAlpha(0.7)
-        .setScale(3.6, 1.4)
-        .setDepth(DEPTH.EFFECT_LOW);
-      this.tweens.add({ targets: patch, alpha: 0, delay: 2200, duration: 1200, onComplete: () => patch.destroy() });
-    }
-  }
-
-  // Pick a random point just outside the camera view (but inside the world).
-  findSpawnPoint() {
-    const W = SOLO.WORLD_WIDTH;
-    const H = SOLO.WORLD_HEIGHT;
-    const edge = 30;
-    const m = SOLO.SPAWN_MARGIN;
-    const view = this.cameras.main.worldView;
-
-    const sides = [];
-    if (view.x - m > edge) sides.push('left');
-    if (view.right + m < W - edge) sides.push('right');
-    if (view.y - m > edge) sides.push('top');
-    // Characters stand upward from their feet, so spawn a bit further below
-    // the view to keep the whole body hidden.
-    if (view.bottom + m + ZOMBIE_HEIGHT < H - edge) sides.push('bottom');
-
-    if (sides.length > 0) {
-      const side = Phaser.Utils.Array.GetRandom(sides);
-      let x;
-      let y;
-      if (side === 'left' || side === 'right') {
-        x = side === 'left' ? view.x - m : view.right + m;
-        y = Phaser.Math.Between(view.y - m, view.bottom + m);
-      } else {
-        y = side === 'top' ? view.y - m : view.bottom + m + ZOMBIE_HEIGHT;
-        x = Phaser.Math.Between(view.x - m, view.right + m);
-      }
-      return {
-        x: Phaser.Math.Clamp(x, edge, W - edge),
-        y: Phaser.Math.Clamp(y, SOLO.WORLD_TOP_MARGIN + 20, H - edge),
-      };
-    }
-
-    // The screen is bigger than the world: just spawn far from the player.
-    let best = { x: edge, y: edge };
-    let bestDist = -1;
-    for (let i = 0; i < 12; i++) {
-      const p = { x: Phaser.Math.Between(edge, W - edge), y: Phaser.Math.Between(SOLO.WORLD_TOP_MARGIN + 20, H - edge) };
-      const d = Phaser.Math.Distance.Between(p.x, p.y, this.player.x, this.player.y);
-      if (d > bestDist) {
-        best = p;
-        bestDist = d;
-      }
-    }
-    return best;
-  }
-
-  updateZombies(time) {
-    const list = this.zombies.getChildren();
+  // -------------------------------------------------------------------------
+  // Zombie behaviour
+  // -------------------------------------------------------------------------
+  updateZombies(time, delta) {
+    const list = this.zombies.getChildren().slice(); // zombies may die mid-loop
     const px = this.player.x;
     const py = this.player.y;
-    const touch = SOLO.PLAYER_RADIUS + SOLO.ZOMBIE_RADIUS;
-    const minGap = SOLO.ZOMBIE_RADIUS * 2;
 
-    for (let i = 0; i < list.length; i++) {
-      const z = list[i];
-      if (z.emerging) continue; // still climbing out of the ground
-      const dist = Math.hypot(px - z.x, py - z.y) || 1; // to the player (for biting)
-
-      // Walk towards the player, or towards a bridge if the river is between
-      const target = this.chaseTarget(z);
-      const dx = target.x - z.x;
-      const dy = target.y - z.y;
-      const tdist = Math.hypot(dx, dy) || 1;
-
-      // Chase direction (stop pushing in once touching the player)
-      let vx = dist > touch ? dx / tdist : 0;
-      let vy = dist > touch ? dy / tdist : 0;
-
-      // Steer around rocks and trunks: if one is close and roughly ahead, add
-      // a sideways push along its edge (towards whichever side the player is on).
-      for (const o of this.steerAround) {
-        const ox = z.x - o.x;
-        const oy = z.y - o.y;
-        const od = Math.hypot(ox, oy) || 1;
-        const range = o.r + SOLO.ZOMBIE_RADIUS + 30;
-        if (od > range) continue;
-        const ahead = -(ox * vx + oy * vy) / od; // > 0 when walking towards it
-        if (ahead <= 0) continue;
-        let tx = -oy / od;
-        let ty = ox / od;
-        if (tx * dx + ty * dy < 0) {
-          tx = -tx;
-          ty = -ty;
-        }
-        const weight = ((range - od) / range) * 2.5 * ahead;
-        vx += tx * weight;
-        vy += ty * weight;
+    for (const z of list) {
+      if (!z.active || z.dead) continue;
+      if (z.underground) {
+        updateTunnel(this, z, time, delta);
+        continue;
       }
+      if (z.emerging || z.leaving) continue; // still climbing in or out
+      if (z.elite) updateElite(this, z, time);
 
-      // Separation: push away from any zombie that is too close
-      let sx = 0;
-      let sy = 0;
-      for (let j = 0; j < list.length; j++) {
-        if (j === i) continue;
-        const ox = z.x - list[j].x;
-        const oy = z.y - list[j].y;
-        const d2 = ox * ox + oy * oy;
-        if (d2 >= minGap * minGap) continue;
-        if (d2 < 0.01) {
-          // Exactly on top of each other: nudge in a random direction
-          sx += Math.random() - 0.5;
-          sy += Math.random() - 0.5;
+      // Shoved: slide, and drown if pushed into the river
+      if (time < z.knockUntil) {
+        z.body.setVelocity(z.knockVx, z.knockVy);
+        if (this.river.isWater(z.x, z.y, -6) && !this.river.bridgeAt(z.x)) {
+          this.drown(z);
           continue;
         }
-        const d = Math.sqrt(d2);
-        const strength = (minGap - d) / minGap;
-        sx += (ox / d) * strength;
-        sy += (oy / d) * strength;
-      }
-      vx += sx * SOLO.ZOMBIE_SEPARATION;
-      vy += sy * SOLO.ZOMBIE_SEPARATION;
-
-      // Safety net: if a chasing zombie has barely moved for a while, it is
-      // wedged somewhere. Push it sideways for a moment to break free.
-      if (time >= (z.stuckCheckAt ?? 0)) {
-        const moved = Math.hypot(z.x - (z.lastX ?? z.x), z.y - (z.lastY ?? z.y));
-        if (z.lastX !== undefined && moved < 12 && dist > touch + 20) {
-          z.unstickUntil = time + 700;
-          z.unstickDir = Math.random() < 0.5 ? 1 : -1;
-        }
-        z.lastX = z.x;
-        z.lastY = z.y;
-        z.stuckCheckAt = time + 1500;
-      }
-      if (time < (z.unstickUntil ?? 0)) {
-        vx += (-dy / tdist) * z.unstickDir * 1.5;
-        vy += (dx / tdist) * z.unstickDir * 1.5;
+        this.animateZombie(z, time, true);
+        continue;
       }
 
-      const vlen = Math.hypot(vx, vy);
-      if (vlen > 1) {
-        vx /= vlen;
-        vy /= vlen;
+      const handled = updateSpecial(this, z, time, delta);
+      if (!z.active || z.leaving) continue;
+      const dist = Math.hypot(px - z.x, py - z.y) || 1;
+      if (!handled) {
+        const target = z.kind === 'golden' ? fleeTarget(this, z) : this.chaseTarget(z);
+        const speed = z.kind === 'golden' ? SPECIAL.GOLDEN.SPEED : z.speed;
+        this.steer(z, target, speed, dist, time, list);
       }
-      z.body.setVelocity(vx * z.speed, vy * z.speed);
+      this.animateZombie(z, time, z.body.velocity.length() > 5);
 
-      // Look: face the player, shamble with a 2-frame walk and a lazy sway
-      const moving = vlen > 0.05;
-      const frame = moving ? Math.floor((time + z.wobble) / (SOLO.WALK_FRAME_MS * 1.6)) % WALK_FRAMES : 0;
-      z.setTexture(`zombie_${frame}`);
-      z.setFlipX(dx < 0);
-      z.rotation = Math.sin((time + z.wobble) * 0.006) * 0.08;
-      z.setDepth(ySortDepth(z.y));
-      z.shadow.setPosition(z.x, z.y);
-
-      // Bite on a cooldown while touching
-      if (dist < touch + 4 && time >= z.nextBiteAt) {
+      // Bite on a cooldown while touching (golden zombies never bite)
+      const touch = SOLO.PLAYER_RADIUS + z.def.radius;
+      if (z.kind !== 'golden' && dist < touch + 4 && time >= z.nextBiteAt) {
         z.nextBiteAt = time + SOLO.ZOMBIE_HIT_COOLDOWN_MS;
-        this.hurtPlayer(z.damage);
+        const dashing = z.kind === 'sprinter' && z.state === 'dash';
+        this.hurtPlayer(z.damage * (dashing ? SPECIAL.SPRINTER.DAMAGE_MULT : 1));
+        if (z.elite === 'frosty') this.playerSlowUntil = time + ELITE.FROSTY.SLOW_MS;
         if (this.state === 'dead') return;
       }
     }
   }
 
-  // Small health bar under each zombie's feet (only once it is hurt)
+  // Walk towards a target: steer around rocks, keep apart from other
+  // zombies, and break free if stuck.
+  steer(z, target, speed, distToPlayer, time, list) {
+    const dx = target.x - z.x;
+    const dy = target.y - z.y;
+    const tdist = Math.hypot(dx, dy) || 1;
+    const touch = SOLO.PLAYER_RADIUS + z.def.radius;
+
+    // Chase direction (stop pushing in once touching the player)
+    let vx = distToPlayer > touch ? dx / tdist : 0;
+    let vy = distToPlayer > touch ? dy / tdist : 0;
+
+    // Steer around rocks and trunks: if one is close and roughly ahead, add
+    // a sideways push along its edge (towards whichever side the target is on).
+    for (const o of this.steerAround) {
+      const ox = z.x - o.x;
+      const oy = z.y - o.y;
+      const od = Math.hypot(ox, oy) || 1;
+      const range = o.r + z.def.radius + 30;
+      if (od > range) continue;
+      const ahead = -(ox * vx + oy * vy) / od; // > 0 when walking towards it
+      if (ahead <= 0) continue;
+      let tx = -oy / od;
+      let ty = ox / od;
+      if (tx * dx + ty * dy < 0) {
+        tx = -tx;
+        ty = -ty;
+      }
+      const weight = ((range - od) / range) * 2.5 * ahead;
+      vx += tx * weight;
+      vy += ty * weight;
+    }
+
+    // Separation: push away from any zombie that is too close
+    let sx = 0;
+    let sy = 0;
+    for (const o of list) {
+      if (o === z || !o.active || o.underground) continue;
+      const minGap = z.def.radius + o.def.radius;
+      const ox = z.x - o.x;
+      const oy = z.y - o.y;
+      const d2 = ox * ox + oy * oy;
+      if (d2 >= minGap * minGap) continue;
+      if (d2 < 0.01) {
+        // Exactly on top of each other: nudge in a random direction
+        sx += Math.random() - 0.5;
+        sy += Math.random() - 0.5;
+        continue;
+      }
+      const d = Math.sqrt(d2);
+      const strength = (minGap - d) / minGap;
+      sx += (ox / d) * strength;
+      sy += (oy / d) * strength;
+    }
+    vx += sx * SOLO.ZOMBIE_SEPARATION;
+    vy += sy * SOLO.ZOMBIE_SEPARATION;
+
+    // Safety net: if a chasing zombie has barely moved for a while, it is
+    // wedged somewhere. Push it sideways for a moment to break free.
+    if (time >= (z.stuckCheckAt ?? 0)) {
+      const moved = Math.hypot(z.x - (z.lastX ?? z.x), z.y - (z.lastY ?? z.y));
+      if (z.lastX !== undefined && moved < 12 && distToPlayer > touch + 20) {
+        z.unstickUntil = time + 700;
+        z.unstickDir = Math.random() < 0.5 ? 1 : -1;
+      }
+      z.lastX = z.x;
+      z.lastY = z.y;
+      z.stuckCheckAt = time + 1500;
+    }
+    if (time < (z.unstickUntil ?? 0)) {
+      vx += (-dy / tdist) * z.unstickDir * 1.5;
+      vy += (dx / tdist) * z.unstickDir * 1.5;
+    }
+
+    const vlen = Math.hypot(vx, vy);
+    if (vlen > 1) {
+      vx /= vlen;
+      vy /= vlen;
+    }
+    z.body.setVelocity(vx * speed, vy * speed);
+  }
+
+  // Walk frames, facing, sway, depth and shadow
+  animateZombie(z, time, moving) {
+    const frame = moving ? Math.floor((time + z.wobble) / (SOLO.WALK_FRAME_MS * 1.6)) % WALK_FRAMES : 0;
+    z.setTexture(`${z.def.texture}_${frame}`);
+    const vx = z.body.velocity.x;
+    if (Math.abs(vx) > 5) z.setFlipX(vx < 0);
+    if (z.state !== 'windup' && z.state !== 'slam') z.rotation = Math.sin((time + z.wobble) * 0.006) * 0.08;
+    z.setDepth(ySortDepth(z.y));
+    z.shadow.setPosition(z.x, z.y);
+  }
+
+  drown(z) {
+    splash(this, z.x, z.y);
+    audio.play('splash');
+    this.killZombie(z, 0, { drowned: true });
+  }
+
+  // Small health bar under each hurt zombie's feet (the boss uses the HUD)
   drawZombieBars() {
     const g = this.zombieBars;
     g.clear();
     for (const z of this.zombies.getChildren()) {
-      if (z.hp >= z.maxHp || z.emerging) continue;
-      const w = 30;
+      if (z.hp >= z.maxHp || z.boss || !this.targetable(z)) continue;
+      const w = 30 * Math.min(1.5, z.def.scale / SOLO.ZOMBIE_SCALE);
       const x = z.x - w / 2;
       const y = z.y + 8;
       g.fillStyle(0x3b2414, 1).fillRoundedRect(x - 2, y - 2, w + 4, 8, 3);
-      g.fillStyle(0xe0482f, 1).fillRoundedRect(x, y, Math.max(2, w * (z.hp / z.maxHp)), 4, 2);
+      g.fillStyle(z.bonus ? 0xf2b33d : 0xe0482f, 1).fillRoundedRect(x, y, Math.max(2, w * (z.hp / z.maxHp)), 4, 2);
     }
   }
 
-  killZombie(zombie, angle) {
+  // -------------------------------------------------------------------------
+  // Deaths, rewards and drops
+  // -------------------------------------------------------------------------
+  killZombie(z, angle, opts = {}) {
+    if (z.dead) return;
+    z.dead = true;
+    z.body.setVelocity(0, 0);
+    z.body.enable = false;
     this.kills++;
-    audio.play('zombieDie');
-    this.killedThisLevel++;
-    this.splat(zombie.x, zombie.y - ZOMBIE_HEIGHT * 0.4, angle, 10, false);
-    this.stain(zombie.x, zombie.y);
-    this.dropCoin(zombie.x, zombie.y);
+    if (!z.bonus) this.killedThisLevel++;
+    this.streak.onKill();
+    if (z.boss) this.bossDeath(z, angle);
+    else this.finishKill(z, angle, opts);
+  }
 
-    // The zombie topples over backwards and fades away
-    const dir = Math.cos(angle) >= 0 ? 1 : -1;
-    const body = this.add
-      .image(zombie.x, zombie.y, zombie.texture.key)
-      .setOrigin(CHAR_ORIGIN_X, CHAR_ORIGIN_Y)
-      .setScale(SOLO.ZOMBIE_SCALE)
-      .setFlipX(zombie.flipX)
-      .setDepth(zombie.depth);
-    this.tweens.add({
-      targets: body,
-      angle: 90 * dir,
-      x: zombie.x + dir * 8,
-      duration: 260,
-      ease: 'Quad.easeIn',
-    });
-    this.tweens.add({ targets: body, alpha: 0, delay: 350, duration: 400, onComplete: () => body.destroy() });
-    const shadow = zombie.shadow;
-    this.tweens.add({ targets: shadow, alpha: 0, delay: 350, duration: 400, onComplete: () => shadow.destroy() });
-    zombie.destroy();
+  // The boss's killing blow: a short freeze frame, then a screen shake.
+  // (These two effects are used ONLY here.)
+  bossDeath(z, angle) {
+    const B = SPECIAL.BRUTE;
+    z.setTintFill(0xffffff);
+    this.frozen = true;
+    this.physics.world.pause();
+    this.tweens.pauseAll();
+    window.setTimeout(() => {
+      if (!this.sys.isActive()) return;
+      this.frozen = false;
+      this.physics.world.resume();
+      this.tweens.resumeAll();
+      if (settings.get('screenShake')) this.cameras.main.shake(B.DEATH_SHAKE_MS, B.DEATH_SHAKE_INTENSITY);
+      audio.play('bossRoar', { rate: 1.4, volume: 0.8 });
+      explosion(this, z.x, z.y - z.height * 0.3, 90);
+      this.finishKill(z, angle, {});
+      this.boss = null;
+    }, B.DEATH_FREEZE_MS);
+  }
+
+  finishKill(z, angle, opts) {
+    const bodyY = z.y - z.height * 0.4;
+    if (z.kind === 'bloater') {
+      // Bursts into a slowing goo puddle; standing too close hurts
+      audio.play('bloaterPop');
+      gooSplat(this, z.x, bodyY, 16);
+      this.addPuddle(z.x, z.y);
+      const B = SPECIAL.BLOATER;
+      const p = this.player;
+      if (Math.hypot((p.x - z.x) / B.BURST_RADIUS, (p.y - z.y) / (B.BURST_RADIUS * 0.7)) <= 1) this.hurtPlayer(B.BURST_DAMAGE);
+    } else {
+      audio.play('zombieDie');
+      splat(this, z.x, bodyY, angle, z.boss ? 24 : 10);
+      if (!opts.drowned) stain(this, z.x, z.y);
+    }
+    if (z.elite === 'sparky') sparkyBurst(this, z.x, z.y);
+
+    // Coins: drowned zombies pay double straight away; others drop coins
+    if (opts.drowned) {
+      const v = this.coinValue(z) * 2;
+      this.coinTotal += v;
+      this.coinsCollected += v;
+      floatText(this, z.x, z.y - 30, t('float.drowned', { n: v }), '#9fd8ff', 18);
+    } else {
+      const count = z.kind === 'golden' ? SPECIAL.GOLDEN.COINS : z.boss ? SPECIAL.BRUTE.COINS : 1;
+      for (let i = 0; i < count; i++) {
+        const spread = count > 1 ? 40 : 0;
+        this.dropCoin(z.x + Phaser.Math.Between(-spread, spread), z.y + Phaser.Math.Between(-spread / 2, spread / 2), this.coinValue(z));
+      }
+    }
+
+    // Drops: elites always give a power-up; specials and plain zombies sometimes
+    if (z.elite || Math.random() < z.def.powerupChance) this.powerups.drop(z.x + 20, z.y);
+    if (z.kind === 'golden' || z.boss || (z.elite && Math.random() < SPECIAL_GUNS.ELITE_DROP_CHANCE)) {
+      this.arsenal.drop(z.x - 20, z.y);
+    }
+    if (z.kind === 'golden') sparkleBurst(this, z.x, bodyY, 0xffd970, 20);
+
+    // The body topples over and fades (drowned ones just sink)
+    if (!opts.drowned) {
+      const dir = Math.cos(angle) >= 0 ? 1 : -1;
+      const corpse = this.add
+        .image(z.x, z.y, z.texture.key)
+        .setOrigin(CHAR_ORIGIN_X, CHAR_ORIGIN_Y)
+        .setScale(z.def.scale)
+        .setFlipX(z.flipX)
+        .setDepth(z.depth);
+      if (z.elite) corpse.setTint(z.tintTopLeft);
+      this.tweens.add({ targets: corpse, angle: 90 * dir, x: z.x + dir * 8 * z.def.scale, duration: 260, ease: 'Quad.easeIn' });
+      this.tweens.add({ targets: corpse, alpha: 0, delay: 350, duration: 400, onComplete: () => corpse.destroy() });
+    }
+    destroyZombie(z);
+  }
+
+  coinValue(z) {
+    let v = LEVEL.coinValue(this.level);
+    if (z.elite) v *= ELITE.COIN_MULT;
+    v *= this.streak.coinMult();
+    if (this.powerups.isActive('coinrain')) v *= 2;
+    return Math.max(1, Math.round(v));
+  }
+
+  // Leaf Storm and Hearty Apple take effect right away
+  applyInstantPowerup(kind) {
+    if (kind === 'apple') {
+      const heal = Math.round(this.maxHp * POWERUP.APPLE_HEAL);
+      this.hp = Math.min(this.maxHp, this.hp + heal);
+      floatText(this, this.player.x, this.player.y - PLAYER_HEIGHT - 26, `+${heal}`, '#8fe06a', 20);
+      return;
+    }
+    if (kind === 'leafstorm') {
+      leafSwirl(this, this.player.x, this.player.y - 20, 520);
+      this.cameras.main.flash(220, 255, 190, 110);
+      const view = this.cameras.main.worldView;
+      for (const z of this.zombies.getChildren().slice()) {
+        if (!this.targetable(z) || !view.contains(z.x, z.y - 20)) continue;
+        const angle = Math.atan2(z.y - this.player.y, z.x - this.player.x);
+        if (z.boss) this.damageZombie(z, z.maxHp * POWERUP.LEAF_STORM_BOSS_DAMAGE, angle, { quiet: true });
+        else if (z.kind === 'zombie' && !z.elite) this.damageZombie(z, z.hp, angle, { quiet: true });
+        else this.damageZombie(z, z.maxHp * POWERUP.LEAF_STORM_SPECIAL_DAMAGE, angle, { quiet: true });
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Hazards: fire trails (Blazing elites) and goo puddles (Bloaters)
+  // -------------------------------------------------------------------------
+  addFire(x, y) {
+    const cfg = ELITE.BLAZING;
+    const sprite = this.add.image(x, y, 'flame').setOrigin(0.5, 1).setDepth(ySortDepth(y) - 1).setScale(0.9);
+    this.tweens.add({ targets: sprite, scaleY: 1.2, duration: 120, yoyo: true, repeat: -1 });
+    this.fires.push({ x, y, sprite, until: this.time.now + cfg.FIRE_LIFE_MS });
+  }
+
+  addPuddle(x, y) {
+    const cfg = SPECIAL.BLOATER;
+    const sprite = this.add.image(x, y, 'goo').setDepth(DEPTH.EFFECT_LOW + 0.2).setScale((cfg.PUDDLE_RADIUS * 2) / 100).setAlpha(0);
+    this.tweens.add({ targets: sprite, alpha: 0.9, duration: 200 });
+    this.puddles.push({ x, y, r: cfg.PUDDLE_RADIUS, sprite, until: this.time.now + cfg.PUDDLE_MS });
+  }
+
+  updateHazards(time) {
+    const p = this.player;
+    const fade = (h) => {
+      h.dying = true;
+      this.tweens.killTweensOf(h.sprite);
+      this.tweens.add({ targets: h.sprite, alpha: 0, duration: 600, onComplete: () => h.sprite.destroy() });
+    };
+    this.fires = this.fires.filter((f) => (time < f.until ? true : (fade(f), false)));
+    this.puddles = this.puddles.filter((g) => (time < g.until ? true : (fade(g), false)));
+
+    this.inGoo = this.puddles.some((g) => Math.hypot((p.x - g.x) / g.r, (p.y - g.y) / (g.r * 0.62)) <= 1);
+    const cfg = ELITE.BLAZING;
+    const inFire = this.fires.some((f) => Math.hypot(p.x - f.x, p.y - f.y) < cfg.FIRE_RADIUS + SOLO.PLAYER_RADIUS);
+    if (inFire && time >= this.nextFireDamageAt) {
+      this.nextFireDamageAt = time + cfg.FIRE_TICK_MS;
+      this.hurtPlayer(cfg.FIRE_DAMAGE);
+    }
   }
 
   // -------------------------------------------------------------------------
   // Coins
   // -------------------------------------------------------------------------
-  dropCoin(x, y) {
+  dropCoin(x, y, value) {
     const coin = this.add.image(x, y, 'coin').setDepth(DEPTH.COIN).setScale(0).setOrigin(0.5, 1);
-    coin.value = LEVEL.coinValue(this.level);
+    coin.value = value;
     coin.magnet = false;
     this.tweens.add({ targets: coin, scale: 1, duration: 250, ease: 'Back.easeOut' });
     this.coins.push(coin);
@@ -716,6 +1259,7 @@ export default class SoloScene extends Phaser.Scene {
     const dt = delta / 1000;
     const px = this.player.x;
     const py = this.player.y;
+    const rain = this.powerups.isActive('coinrain'); // Coin Rain pulls every coin
     for (let i = this.coins.length - 1; i >= 0; i--) {
       const c = this.coins[i];
       const dx = px - c.x;
@@ -723,9 +1267,9 @@ export default class SoloScene extends Phaser.Scene {
       const dist = Math.hypot(dx, dy);
       if (dist < SOLO.COIN_PICKUP_RADIUS) {
         this.collectCoin(i);
-      } else if (c.magnet || dist < SOLO.COIN_MAGNET_RADIUS) {
+      } else if (c.magnet || rain || dist < SOLO.COIN_MAGNET_RADIUS) {
         c.magnet = true; // once pulled, keep pulling until collected
-        const step = Math.min(SOLO.COIN_MAGNET_SPEED * dt, dist);
+        const step = Math.min(SOLO.COIN_MAGNET_SPEED * (rain ? 1.6 : 1) * dt, dist);
         c.x += (dx / dist) * step;
         c.y += (dy / dist) * step;
       }
@@ -738,7 +1282,7 @@ export default class SoloScene extends Phaser.Scene {
     this.coins.splice(index, 1);
     this.coinTotal += coin.value;
     this.coinsCollected += coin.value;
-    this.floatText(coin.x, coin.y - 20, `+${coin.value}`, '#ffd970');
+    floatText(this, coin.x, coin.y - 20, `+${coin.value}`, '#ffd970');
     if (!silent) audio.play('coin');
     coin.destroy();
   }
@@ -748,11 +1292,21 @@ export default class SoloScene extends Phaser.Scene {
   // -------------------------------------------------------------------------
   startLevel(level) {
     this.level = level;
-    this.levelTotal = LEVEL.zombieCount(level);
-    this.spawned = 0;
+    this.regularTotal = LEVEL.zombieCount(level);
+    this.regularSpawned = 0;
+    this.isBossLevel = level % SPECIAL.BRUTE.EVERY === 0;
+    this.bossSpawned = false;
+    this.boss = null;
+    this.levelTotal = this.regularTotal + (this.isBossLevel ? 1 : 0);
     this.killedThisLevel = 0;
+    this.bloodMoon = level % ELITE.BLOOD_MOON_EVERY === 0;
+    this.tweens.add({ targets: this.bloodMoonTint, alpha: this.bloodMoon ? 0.14 : 0, duration: 800 });
     this.state = 'playing';
-    this.showBanner(`Level ${level}`, `${this.levelTotal} zombies incoming`);
+
+    const title = t('banner.level', { n: level });
+    if (this.isBossLevel) this.hud.banner(title, t('banner.brute'), '#ff6a5a');
+    else if (this.bloodMoon) this.hud.banner(title, t('banner.bloodMoon'), '#ff6a5a');
+    else this.hud.banner(title, t('banner.incoming', { n: this.levelTotal }));
     audio.play('levelStart');
 
     this.spawnTimer = this.time.addEvent({
@@ -761,18 +1315,27 @@ export default class SoloScene extends Phaser.Scene {
       callback: this.spawnBatch,
       callbackScope: this,
     });
+    if (this.isBossLevel) this.time.delayedCall(1800, () => this.spawnBoss());
+
+    // Sometimes a Golden Zombie shows up partway through the level
+    const G = SPECIAL.GOLDEN;
+    if (level >= G.START_LEVEL && Math.random() < G.CHANCE_PER_LEVEL) {
+      this.time.delayedCall(Phaser.Math.Between(G.SPAWN_DELAY_MIN_MS, G.SPAWN_DELAY_MAX_MS), () => this.spawnGolden());
+    }
   }
 
   completeLevel() {
     this.state = 'levelEnd';
     this.spawnTimer.remove();
+    // A golden zombie still around gets away
+    for (const z of this.zombies.getChildren().slice()) if (z.bonus && !z.dead) digAway(this, z);
 
     // Pull in every coin still on the ground
     for (const c of this.coins) c.magnet = true;
 
     const heal = Math.round(this.maxHp * SOLO.LEVEL_END_HEAL_FRACTION);
     this.hp = Math.min(this.maxHp, this.hp + heal);
-    this.showBanner('Level complete!', `+${heal} health`);
+    this.hud.banner(t('banner.complete'), t('banner.heal', { n: heal }));
     audio.play('levelComplete');
     this.time.delayedCall(1700, () => this.openShop());
   }
@@ -785,10 +1348,12 @@ export default class SoloScene extends Phaser.Scene {
     for (const b of this.bullets.getChildren()) if (b.active) b.disableBody(true, true);
 
     this.state = 'shop';
+    setPauseButton(false);
     this.player.setVelocity(0, 0);
+    if (this.rollProxy.visible) this.endDodgeVisuals();
     this.updatePlayerVisuals(0, false);
     this.physics.pause();
-    this.updateHud();
+    this.hud.update(this.hudState(this.time.now));
     this.renderShop(true);
   }
 
@@ -819,7 +1384,7 @@ export default class SoloScene extends Phaser.Scene {
       this.maxHp += UPGRADES.health.perLevel;
       this.hp += UPGRADES.health.perLevel;
     }
-    this.updateHud();
+    this.hud.update(this.hudState(this.time.now));
     audio.play('upgrade');
     this.renderShop(false);
   }
@@ -827,31 +1392,38 @@ export default class SoloScene extends Phaser.Scene {
   nextLevel() {
     if (this.state !== 'shop') return; // ignore double clicks
     hidePanel();
+    setPauseButton(true);
     this.physics.resume();
     this.startLevel(this.level + 1);
   }
 
   gameOver() {
     this.state = 'dead';
+    setPauseButton(false);
     audio.stopMusic();
     audio.play('gameOver');
     this.spawnTimer?.remove();
     this.player.setVelocity(0, 0);
     this.physics.pause();
-    this.updateHud();
+    if (this.rollProxy.visible) this.endDodgeVisuals();
+    this.hud.update(this.hudState(this.time.now));
     this.zombieBars.clear();
 
     // Death effect: blood, the player falls over and the gun drops
-    this.splat(this.player.x, this.player.y - PLAYER_HEIGHT / 2, 0, 14, false);
-    this.stain(this.player.x, this.player.y);
+    splat(this, this.player.x, this.player.y - PLAYER_HEIGHT / 2, 0, 14);
+    stain(this, this.player.x, this.player.y);
     const dir = this.player.flipX ? 1 : -1; // fall away from the aim
     this.tweens.add({ targets: this.player, angle: 90 * dir, alpha: 0.6, duration: 350, ease: 'Quad.easeIn' });
     this.tweens.add({ targets: this.gun, y: this.player.y - 4, angle: 90 * dir, alpha: 0, duration: 400 });
 
-    // Save the best level reached
+    // Save the best level and best streak
     const previousBest = Number(load(STORAGE_KEYS.BEST_LEVEL, 0)) || 0;
     const newBest = this.level > previousBest;
     if (newBest) save(STORAGE_KEYS.BEST_LEVEL, this.level);
+    const runStreak = this.streak.best;
+    const bestStreak = Math.max(Number(load(STORAGE_KEYS.BEST_STREAK, 0)) || 0, runStreak);
+    save(STORAGE_KEYS.BEST_STREAK, bestStreak);
+    recordRun({ level: this.level, kills: this.kills, coins: this.coinsCollected, streak: runStreak });
 
     this.time.delayedCall(900, () => {
       showGameOver({
@@ -860,144 +1432,29 @@ export default class SoloScene extends Phaser.Scene {
         coins: this.coinsCollected,
         bestLevel: Math.max(previousBest, this.level),
         newBest,
+        streak: runStreak,
+        bestStreak,
         onRetry: () => this.scene.restart(),
         onMenu: () => this.scene.start('MenuScene'),
       });
     });
   }
 
-  // -------------------------------------------------------------------------
-  // Effects
-  // -------------------------------------------------------------------------
-  // Floating number or text that drifts up and fades out.
-  floatText(x, y, text, color) {
-    const t = this.add
-      .text(x, y, text, { ...HUD_TEXT, fontSize: '16px', color, strokeThickness: 4 })
-      .setOrigin(0.5)
-      .setDepth(DEPTH.TEXT);
-    this.tweens.add({
-      targets: t,
-      y: y - 30,
-      alpha: 0,
-      duration: 650,
-      ease: 'Quad.easeOut',
-      onComplete: () => t.destroy(),
-    });
-  }
-
-  // Blood droplets that fly out in the direction of the hit.
-  splat(x, y, angle, count, all) {
-    for (let i = 0; i < count; i++) {
-      const spread = all || count > 6 ? Math.PI : 0.9;
-      const a = angle + Phaser.Math.FloatBetween(-spread, spread);
-      const dist = Phaser.Math.Between(10, count > 6 ? 44 : 28);
-      const drop = this.add
-        .image(x, y, 'dot')
-        .setTint(Phaser.Utils.Array.GetRandom(BLOOD_COLORS))
-        .setScale(Phaser.Math.FloatBetween(0.35, 0.8))
-        .setDepth(DEPTH.EFFECT_HIGH);
-      this.tweens.add({
-        targets: drop,
-        x: x + Math.cos(a) * dist,
-        y: y + Math.sin(a) * dist,
-        scale: 0.1,
-        duration: Phaser.Math.Between(220, 420),
-        ease: 'Quad.easeOut',
-        onComplete: () => drop.destroy(),
-      });
-    }
-  }
-
-  // A blood stain on the ground that fades away after a few seconds.
-  stain(x, y) {
-    const stain = this.add
-      .image(x, y, 'dot')
-      .setTint(0x7a1a12)
-      .setAlpha(0.55)
-      .setScale(Phaser.Math.FloatBetween(2.6, 3.6), Phaser.Math.FloatBetween(1.2, 1.6))
-      .setDepth(DEPTH.EFFECT_LOW);
-    this.tweens.add({ targets: stain, alpha: 0, delay: 4000, duration: 1500, onComplete: () => stain.destroy() });
-  }
-
-  showBanner(title, subtitle) {
-    if (this.banner) this.banner.forEach((o) => o.destroy());
-    const cx = this.scale.width / 2;
-    const cy = this.scale.height * 0.32;
-    const big = this.add
-      .text(cx, cy, title, { ...HUD_TEXT, fontSize: '56px', color: '#f2b33d', strokeThickness: 9 })
-      .setOrigin(0.5);
-    const small = this.add.text(cx, cy + 48, subtitle, { ...HUD_TEXT, fontSize: '22px' }).setOrigin(0.5);
-    this.banner = [big, small];
-    for (const o of this.banner) o.setScrollFactor(0).setDepth(DEPTH.HUD + 1);
-
-    big.setScale(0.5);
-    this.tweens.add({ targets: big, scale: 1, duration: 350, ease: 'Back.easeOut' });
-    this.tweens.add({
-      targets: this.banner,
-      alpha: 0,
-      delay: 1500,
-      duration: 450,
-      onComplete: () => {
-        big.destroy();
-        small.destroy();
-      },
-    });
-  }
-
-  // -------------------------------------------------------------------------
-  // HUD (drawn in Phaser, fixed to the camera)
-  // -------------------------------------------------------------------------
-  createHud() {
-    const fix = (o) => o.setScrollFactor(0).setDepth(DEPTH.HUD);
-    this.hud = {
-      bars: fix(this.add.graphics()),
-      hpText: fix(this.add.text(0, 0, '', { ...HUD_TEXT, fontSize: '16px', strokeThickness: 4 }).setOrigin(0.5)),
-      coinIcon: fix(this.add.image(0, 0, 'coin').setScale(1.3)),
-      coinText: fix(this.add.text(0, 0, '', HUD_TEXT).setOrigin(0, 0.5)),
-      levelText: fix(this.add.text(0, 0, '', { ...HUD_TEXT, fontSize: '26px', color: '#f2b33d' }).setOrigin(0.5, 0)),
-      leftText: fix(this.add.text(0, 0, '', { ...HUD_TEXT, fontSize: '17px' }).setOrigin(0.5, 0)),
-      killsText: fix(this.add.text(0, 0, '', HUD_TEXT).setOrigin(1, 0)),
+  // Everything the HUD needs this frame
+  hudState(time) {
+    return {
+      hp: this.hp,
+      maxHp: this.maxHp,
+      coins: this.coinTotal,
+      level: this.level,
+      bloodMoon: this.bloodMoon,
+      remaining: Math.max(0, this.levelTotal - this.killedThisLevel),
+      kills: this.kills,
+      streak: { count: this.streak.count, tier: this.streak.tier, frac: this.streak.fraction() },
+      dodgeFrac: Phaser.Math.Clamp(1 - (this.dodgeReadyAt - time) / DODGE.COOLDOWN_MS, 0, 1),
+      powerups: this.powerups.activeList(),
+      weapon: this.arsenal.key ? { key: this.arsenal.key, label: this.arsenal.def.label, frac: this.arsenal.ammoFraction() } : null,
+      boss: this.boss && !this.boss.dead ? { name: 'THE BRUTE', frac: Math.max(0, this.boss.hp / this.boss.maxHp) } : null,
     };
-    this.updateHud();
   }
-
-  updateHud() {
-    const h = this.hud;
-    const w = this.scale.width;
-
-    // Health bar (top left)
-    const bx = 16;
-    const by = 16;
-    const bw = 230;
-    const bh = 24;
-    const frac = Phaser.Math.Clamp(this.hp / this.maxHp, 0, 1);
-    h.bars.clear();
-    h.bars.fillStyle(0x3b2414, 1).fillRoundedRect(bx - 3, by - 3, bw + 6, bh + 6, 10);
-    h.bars.fillStyle(0x6b2a1e, 1).fillRoundedRect(bx, by, bw, bh, 8);
-    if (frac > 0) {
-      const color = frac > 0.5 ? 0x6cc24a : frac > 0.25 ? 0xf2b33d : 0xe0482f;
-      h.bars.fillStyle(color, 1).fillRoundedRect(bx, by, Math.max(bw * frac, 16), bh, 8);
-    }
-    h.hpText.setPosition(bx + bw / 2, by + bh / 2).setText(`${Math.ceil(this.hp)} / ${this.maxHp}`);
-
-    // Coins (under the health bar)
-    h.coinIcon.setPosition(bx + 11, by + bh + 26);
-    h.coinText.setPosition(bx + 28, by + bh + 26).setText(String(this.coinTotal));
-
-    // Level and zombies remaining (top centre)
-    h.levelText.setPosition(w / 2, 12).setText(`Level ${this.level}`);
-    const remaining = Math.max(0, this.levelTotal - this.killedThisLevel);
-    h.leftText.setPosition(w / 2, 46).setText(`Zombies left: ${remaining}`);
-
-    // Kills (top right)
-    h.killsText.setPosition(w - 16, 16).setText(`Kills: ${this.kills}`);
-  }
-}
-
-// Give a sprite a circular Arcade body of `radius` world pixels, centred on
-// its origin (the feet). Arcade scales the body with the sprite, so divide by
-// the scale first.
-function setCircleBody(sprite, radius) {
-  const r = radius / Math.abs(sprite.scaleX);
-  sprite.body.setCircle(r, sprite.displayOriginX - r, sprite.displayOriginY - r);
 }

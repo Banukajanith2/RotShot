@@ -18,3 +18,6 @@ Thumbs.db
 
 # Build prompt / plan written for Claude: keep local
 PROJECT_PLAN.MD
+
+# Local browser test scripts (Playwright), not part of the game
+.dev-tests/

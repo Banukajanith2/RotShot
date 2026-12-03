@@ -10,6 +10,7 @@
 //   ...in update(): this.ambience.update(time, delta);
 import Phaser from 'phaser';
 import { DEPTH } from './depth.js';
+import { settings } from '../settings.js';
 
 const LEAF_COLORS = [0xe0582a, 0xf2b33d, 0xb8561a, 0xd23a26, 0xffa040, 0xa66fd1];
 const BUTTERFLY_COLORS = [0xfff27a, 0xffffff, 0xf7a1c4, 0x9fd8ff, 0xffb35c];
@@ -31,6 +32,8 @@ export class Ambience {
     this.scene = scene;
     this.world = world;
     this.cam = scene.cameras.main;
+    // Settings > Forest effects off = no leaves, butterflies, motes or sparkles
+    const lively = settings.get('ambient');
 
     // Canopy shade: big soft dark blobs gliding slowly over the ground
     this.shades = [];
@@ -47,7 +50,7 @@ export class Ambience {
 
     // Sparkles that drift downstream on the river
     this.sparkles = [];
-    for (let i = 0; i < SPARKLE_COUNT; i++) {
+    for (let i = 0; i < (lively ? SPARKLE_COUNT : 0); i++) {
       const sp = scene.add.image(0, 0, 'mote').setDepth(DEPTH.WATER_DETAIL).setBlendMode(Phaser.BlendModes.ADD);
       this.resetSparkle(sp, true);
       this.sparkles.push(sp);
@@ -55,19 +58,19 @@ export class Ambience {
 
     // Falling leaves, butterflies and light motes (above the characters)
     this.leaves = [];
-    for (let i = 0; i < LEAF_COUNT; i++) {
+    for (let i = 0; i < (lively ? LEAF_COUNT : 0); i++) {
       const leaf = scene.add.image(0, 0, 'leaf').setDepth(DEPTH.AMBIENT);
       this.resetLeaf(leaf, true);
       this.leaves.push(leaf);
     }
     this.butterflies = [];
-    for (let i = 0; i < BUTTERFLY_COUNT; i++) {
+    for (let i = 0; i < (lively ? BUTTERFLY_COUNT : 0); i++) {
       const b = scene.add.image(0, 0, 'butterfly').setDepth(DEPTH.AMBIENT).setScale(0.9);
       this.resetButterfly(b);
       this.butterflies.push(b);
     }
     this.motes = [];
-    for (let i = 0; i < MOTE_COUNT; i++) {
+    for (let i = 0; i < (lively ? MOTE_COUNT : 0); i++) {
       const m = scene.add.image(0, 0, 'mote').setDepth(DEPTH.AMBIENT).setBlendMode(Phaser.BlendModes.ADD).setTint(0xffe9a8);
       this.resetMote(m, true);
       this.motes.push(m);

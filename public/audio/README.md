@@ -38,6 +38,19 @@ Note: running `npm run sounds` again overwrites the default `.wav` files in this
 | `respawn`       | `respawn.wav`       | You respawn in PvP. |
 | `uiClick`       | `uiClick.wav`       | Any menu button click. |
 | `matchWin`      | `matchWin.wav`      | A PvP match ends (someone reached the kill target). |
+| `streakTick`    | `streakTick.wav`    | Every kill during a Rot Streak (played higher for each kill). |
+| `tierUp`        | `tierUp.wav`        | Reaching a Rot Streak tier (Rotten, Putrid, Feral, ROT GOD). |
+| `powerup`       | `powerup.wav`       | Picking up a power-up. |
+| `gunPickup`     | `gunPickup.wav`     | Picking up a special gun. |
+| `dodge`         | `dodge.wav`         | Dodge roll (Space). |
+| `explosion`     | `explosion.wav`     | Pumpkin Launcher blasts and ROT GOD explosive bullets. |
+| `bloaterPop`    | `bloaterPop.wav`    | A Bloater bursts. |
+| `bossRoar`      | `bossRoar.wav`      | The Brute appears, and when it dies. |
+| `bossSlam`      | `bossSlam.wav`      | The Brute's ground slam and rock impacts. |
+| `splash`        | `splash.wav`        | A zombie is blown into the river and drowns. |
+| `blower`        | `blower.wav`        | Leaf Blower running. |
+| `sprintWarn`    | `sprintWarn.wav`    | A Sprinter crouches before dashing. |
+| `sparkZap`      | `sparkZap.wav`      | A Sparky elite's death burst. |
 | `musicMenu`     | `musicMenu.wav`     | Looping music on the main menu and in lobbies. |
 | `musicSolo`     | `musicSolo.wav`     | Looping music during single player. |
 | `musicPvp`      | `musicPvp.wav`      | Looping music during a PvP match. |

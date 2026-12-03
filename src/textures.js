@@ -79,6 +79,13 @@ function outlinedRect(g, x, y, w, h, r, color, outline = 2) {
   g.fillRoundedRect(x, y, w, h, r);
 }
 
+// points(x1, y1, x2, y2, ...) -> array of Vector2 for fillPoints
+function points(...xy) {
+  const out = [];
+  for (let i = 0; i < xy.length; i += 2) out.push(new Phaser.Math.Vector2(xy[i], xy[i + 1]));
+  return out;
+}
+
 function outlinedCircle(g, x, y, r, color, outline = 2) {
   g.fillStyle(OUTLINE, 1);
   g.fillCircle(x, y, r + outline);
@@ -145,12 +152,20 @@ function drawPlayer(g, frame, shirt, hair) {
   g.fillCircle(24, 25, 2.2);
 }
 
+// Colour schemes for the zombie family. Each special type has its own look.
+const ZOMBIE_LOOKS = {
+  zombie: { skin: 0x8fc85a, skinDark: 0x6a9c3a, shirt: 0x6b5a8e, pants: 0x3e4a5e, shoes: 0x2e3644, hair: 0x3d5a22, eye: 0xd4302a },
+  sprinter: { skin: 0xc4d65a, skinDark: 0x98ab36, shirt: 0xa83a2a, pants: 0x5a3a2e, shoes: 0x2e2018, hair: 0x2b1a0e, eye: 0xffd23a },
+  digger: { skin: 0x9db86a, skinDark: 0x7a8f4a, shirt: 0x7a5a3a, pants: 0x4a3a2a, shoes: 0x2e2018, hair: 0x3d5a22, eye: 0xd4302a, helmet: true },
+  golden: { skin: 0xf2c94c, skinDark: 0xc99a1a, shirt: 0xfff0b0, pants: 0xb8861a, shoes: 0x7a5a10, hair: 0xa8741a, eye: 0xffffff },
+};
+
 // A hunched zombie with arms reaching forward (right).
-function drawZombie(g, frame) {
-  const skin = 0x8fc85a;
-  const skinDark = 0x6a9c3a;
-  const shirt = 0x6b5a8e;
-  drawLegs(g, frame, 0x3e4a5e, 0x2e3644);
+function drawZombie(g, frame, look = ZOMBIE_LOOKS.zombie) {
+  const skin = look.skin;
+  const skinDark = look.skinDark;
+  const shirt = look.shirt;
+  drawLegs(g, frame, look.pants, look.shoes);
   // Back arm (darker, behind the body)
   outlinedRect(g, 22, 29, 21, 5, 2.5, skinDark);
   outlinedCircle(g, 43, 31.5, 3.2, skinDark);
@@ -168,15 +183,25 @@ function drawZombie(g, frame) {
   g.fillStyle(skinDark, 1);
   g.fillCircle(17, 22, 3);
   g.fillCircle(20, 13, 2);
-  // Scraggly hair
-  g.fillStyle(0x3d5a22, 1);
-  g.fillTriangle(13, 13, 19, 6, 21, 12);
-  g.fillTriangle(18, 10, 25, 5, 26, 11);
-  // Mismatched eyes: one big, one small, both red
+  if (look.helmet) {
+    // Miner's helmet with a little lamp
+    g.fillStyle(OUTLINE, 1);
+    g.fillRoundedRect(11, 6, 25, 10, { tl: 11, tr: 11, bl: 1, br: 1 });
+    g.fillStyle(0xf2b33d, 1);
+    g.fillRoundedRect(13, 8, 21, 7, { tl: 9, tr: 9, bl: 0, br: 0 });
+    g.fillStyle(0xfff6b0, 1);
+    g.fillCircle(33, 10, 2.6);
+  } else {
+    // Scraggly hair
+    g.fillStyle(look.hair, 1);
+    g.fillTriangle(13, 13, 19, 6, 21, 12);
+    g.fillTriangle(18, 10, 25, 5, 26, 11);
+  }
+  // Mismatched eyes: one big, one small
   g.fillStyle(0xffffff, 1);
   g.fillCircle(28.5, 17, 3.6);
   g.fillCircle(22.5, 16, 2.2);
-  g.fillStyle(0xd4302a, 1);
+  g.fillStyle(look.eye === 0xffffff ? 0x7a5a10 : look.eye, 1);
   g.fillCircle(29.3, 17.5, 1.7);
   g.fillCircle(23, 16.3, 1);
   // Stitched mouth with two teeth
@@ -188,6 +213,79 @@ function drawZombie(g, frame) {
   // Front arm reaching out
   outlinedRect(g, 20, 32, 24, 5, 2.5, skin);
   outlinedCircle(g, 45, 34.5, 3.6, skin);
+}
+
+// A fat, slow zombie with a swollen belly full of goo.
+function drawBloater(g, frame) {
+  const skin = 0xa6c45a;
+  const skinDark = 0x7f9c3a;
+  drawLegs(g, frame, 0x4a4a5e, 0x2e3644);
+  outlinedRect(g, 24, 27, 16, 5, 2.5, skinDark); // back arm
+  // Belly
+  outlinedCircle(g, 20, 32, 14, skin);
+  g.fillStyle(0xc6e86a, 1);
+  g.fillCircle(14, 30, 2.5); // pustules
+  g.fillCircle(25, 37, 2);
+  g.fillCircle(19, 41, 1.6);
+  g.fillStyle(skinDark, 1);
+  g.fillCircle(27, 33, 1.5); // belly button
+  // Too-small vest
+  g.fillStyle(0x8a6a9e, 1);
+  g.fillRoundedRect(8, 19, 22, 7, 3);
+  g.lineStyle(1.5, OUTLINE, 1);
+  g.strokeRoundedRect(8, 19, 22, 7, 3);
+  // Small head on top
+  outlinedCircle(g, 23, 13, 8.5, skin);
+  g.fillStyle(0xffffff, 1);
+  g.fillCircle(27, 12, 2.6);
+  g.fillStyle(0xd4302a, 1);
+  g.fillCircle(27.6, 12.4, 1.3);
+  g.lineStyle(1.5, OUTLINE, 1);
+  g.lineBetween(24, 18, 30, 17); // mouth
+  g.fillStyle(0xc6e86a, 1);
+  g.fillCircle(29, 19.5, 1.4); // drool
+  outlinedRect(g, 26, 30, 14, 5, 2.5, skin); // front arm
+  outlinedCircle(g, 41, 32.5, 3.2, skin);
+}
+
+// The Brute boss: hulking, hunched, tiny head, enormous fists.
+function drawBrute(g, frame) {
+  const skin = 0x8a7fa8;
+  const skinDark = 0x655a85;
+  const overalls = 0x6b4a2a;
+  // Thick legs
+  const legs = frame === 0 ? [11, 21] : [7, 25];
+  for (const x of legs) {
+    outlinedRect(g, x, 39, 9, 9, 2, overalls);
+    g.fillStyle(OUTLINE, 1);
+    g.fillEllipse(x + 5, 49.5, 15, 7);
+  }
+  // Back arm and fist
+  outlinedRect(g, 24, 22, 8, 16, 4, skinDark);
+  outlinedCircle(g, 30, 39, 5.5, skinDark);
+  // Hunched torso with overalls
+  outlinedRect(g, 5, 18, 28, 24, 10, skin);
+  g.fillStyle(overalls, 1);
+  g.fillRoundedRect(5, 30, 28, 12, { tl: 2, tr: 2, bl: 10, br: 10 });
+  g.fillStyle(0xf2b33d, 1);
+  g.fillCircle(12, 32, 1.5); // buttons
+  g.fillCircle(26, 32, 1.5);
+  g.fillStyle(skinDark, 1);
+  g.fillCircle(14, 23, 3); // scars and bumps
+  g.fillCircle(9, 27, 2);
+  // Small head set low and forward
+  outlinedCircle(g, 31, 18, 7.5, skin);
+  g.lineStyle(2.5, OUTLINE, 1);
+  g.lineBetween(28, 13.5, 37, 15.5); // angry brow
+  g.fillStyle(0xff3a2a, 1);
+  g.fillCircle(34.5, 17.5, 1.7);
+  g.fillStyle(0xffffff, 1);
+  g.fillTriangle(33, 22, 35, 22, 34, 25); // tusk
+  // Front arm and huge fist
+  outlinedRect(g, 30, 24, 8, 14, 4, skin);
+  outlinedCircle(g, 38, 40, 6.5, skin);
+  g.lineStyle(1.5, OUTLINE, 0.7);
+  g.lineBetween(35, 38, 41, 38);
 }
 
 // The gun, held by the hand at its grip. Points right.
@@ -203,6 +301,101 @@ function drawGun(g) {
   // Hand on the grip
   outlinedCircle(g, 7, 9, 3.6, SKIN);
 }
+
+// Special guns (same size and grip point as the normal gun)
+function drawPumpkinGun(g) {
+  outlinedRect(g, 6, 3, 24, 9, 3, 0x3a5a2a); // launcher tube
+  g.fillStyle(0x5a8a3a, 1);
+  g.fillRect(8, 4.5, 20, 2);
+  outlinedCircle(g, 30, 7.5, 5, 0xe0701e); // pumpkin loaded at the front
+  g.fillStyle(0xb8561a, 1);
+  g.fillRect(29.5, 3, 1.2, 9);
+  g.fillStyle(0x3a5a2a, 1);
+  g.fillRect(29, 1, 2, 3);
+  outlinedCircle(g, 7, 9, 3.6, SKIN);
+}
+
+function drawBlowerGun(g) {
+  outlinedRect(g, 2, 2, 14, 11, 3, 0xe0b040); // motor housing
+  g.fillStyle(0x2b1a0e, 0.5);
+  g.fillRect(5, 5, 7, 1.5);
+  g.fillRect(5, 8, 7, 1.5);
+  // Flared nozzle (outline, then fill)
+  g.fillStyle(OUTLINE, 1);
+  g.fillPoints(points(16, 4, 34, 2, 34, 14, 16, 12), true);
+  g.fillStyle(0x5a8a3a, 1);
+  g.fillPoints(points(17, 5.5, 33, 3.8, 33, 12.2, 17, 10.5), true);
+  outlinedCircle(g, 7, 9, 3.6, SKIN);
+}
+
+function drawPineconeGun(g) {
+  outlinedRect(g, 4, 4, 16, 7, 2.5, 0x8a5a2f); // wooden body
+  outlinedRect(g, 18, 5, 11, 4, 1.5, 0x6b4220); // barrel
+  outlinedCircle(g, 31, 7, 3.5, 0x7a4a26); // pinecone at the muzzle
+  g.lineStyle(1, 0xc99a5a, 1);
+  g.lineBetween(29, 5.5, 33, 8.5);
+  g.lineBetween(29, 8.5, 33, 5.5);
+  outlinedCircle(g, 7, 9, 3.6, SKIN);
+}
+
+// Round power-up badge with a coloured ring and a symbol in the middle
+function drawPowerupBadge(g, ring, symbol) {
+  g.fillStyle(OUTLINE, 1);
+  g.fillCircle(15, 15, 15);
+  g.fillStyle(ring, 1);
+  g.fillCircle(15, 15, 13);
+  g.fillStyle(0xfff3dc, 1);
+  g.fillCircle(15, 15, 10);
+  symbol(g);
+}
+
+const POWERUP_BADGES = {
+  pu_rotshot: [0xd23a26, (g) => {
+    // skull
+    g.fillStyle(0x3b2414, 1);
+    g.fillCircle(15, 13.5, 6.5);
+    g.fillRect(11.5, 16, 7, 5);
+    g.fillStyle(0xfff3dc, 1);
+    g.fillCircle(12.6, 13.5, 1.9);
+    g.fillCircle(17.4, 13.5, 1.9);
+    g.fillRect(13.2, 18.5, 1.2, 2.5);
+    g.fillRect(15.6, 18.5, 1.2, 2.5);
+  }],
+  pu_coinrain: [0xf2b33d, (g) => {
+    for (const [x, y] of [[11, 18], [19, 18], [15, 11]]) {
+      g.fillStyle(0x8a5a10, 1);
+      g.fillCircle(x, y, 4.5);
+      g.fillStyle(0xf2b33d, 1);
+      g.fillCircle(x, y, 3.3);
+    }
+  }],
+  pu_leafstorm: [0x5aa04a, (g) => {
+    g.fillStyle(0xe0582a, 1);
+    g.fillEllipse(15, 15, 15, 8);
+    g.fillTriangle(6, 15, 10, 12, 10, 18);
+    g.lineStyle(1.3, 0x8a2a12, 1);
+    g.lineBetween(8, 15, 21, 15);
+  }],
+  pu_overclock: [0x3d8bd9, (g) => {
+    g.fillStyle(0xf2b33d, 1);
+    g.fillTriangle(17, 6, 9, 16.5, 15, 16.5);
+    g.fillTriangle(13, 24, 21, 13.5, 15, 13.5);
+    g.lineStyle(1, 0x8a5a10, 1);
+    g.strokeTriangle(17, 6, 9, 16.5, 15, 16.5);
+    g.strokeTriangle(13, 24, 21, 13.5, 15, 13.5);
+  }],
+  pu_apple: [0x6cc24a, (g) => {
+    g.fillStyle(0xd23a26, 1);
+    g.fillCircle(13, 17, 5.5);
+    g.fillCircle(17, 17, 5.5);
+    g.fillStyle(0xffffff, 0.6);
+    g.fillCircle(12, 15, 1.5);
+    g.fillStyle(0x5a3416, 1);
+    g.fillRect(14.3, 8.5, 1.6, 4);
+    g.fillStyle(0x5aa04a, 1);
+    g.fillEllipse(18.5, 9.5, 6, 3);
+  }],
+};
 
 // ---------------------------------------------------------------------------
 // Scenery
@@ -382,12 +575,86 @@ export function generateTextures(scene) {
         drawPlayer(g, f, c.shirt, c.hair);
       });
     }
-    makeTexture(scene, `zombie_${f}`, CHAR_W, CHAR_H, (g) => {
+    // Zombie family: normal, sprinter, digger, golden, bloater and the Brute
+    for (const [key, look] of Object.entries(ZOMBIE_LOOKS)) {
+      makeTexture(scene, `${key}_${f}`, CHAR_W, CHAR_H, (g) => {
+        g.translateCanvas(CHAR_SHIFT, 0);
+        drawZombie(g, f, look);
+      });
+    }
+    makeTexture(scene, `bloater_${f}`, CHAR_W, CHAR_H, (g) => {
       g.translateCanvas(CHAR_SHIFT, 0);
-      drawZombie(g, f);
+      drawBloater(g, f);
+    });
+    makeTexture(scene, `brute_${f}`, CHAR_W, CHAR_H, (g) => {
+      g.translateCanvas(CHAR_SHIFT, 0);
+      drawBrute(g, f);
     });
   }
   makeTexture(scene, 'gun', GUN_W, GUN_H, drawGun);
+  makeTexture(scene, 'gun_pumpkin', GUN_W, GUN_H, drawPumpkinGun);
+  makeTexture(scene, 'gun_blower', GUN_W, GUN_H, drawBlowerGun);
+  makeTexture(scene, 'gun_pinecone', GUN_W, GUN_H, drawPineconeGun);
+
+  // Power-up badges
+  for (const [key, [ring, symbol]] of Object.entries(POWERUP_BADGES)) {
+    makeTexture(scene, key, 30, 30, (g) => drawPowerupBadge(g, ring, symbol));
+  }
+
+  // Ring on the ground under elite zombies (white, tinted per elite type)
+  makeTexture(scene, 'eliteRing', 64, 26, (g) => {
+    g.fillStyle(0xffffff, 0.28);
+    g.fillEllipse(32, 13, 58, 20);
+    g.lineStyle(3, 0xffffff, 1);
+    g.strokeEllipse(32, 13, 56, 19);
+  });
+
+  // Projectiles and hazards
+  makeTexture(scene, 'pumpkin', 18, 17, (g) => {
+    outlinedCircle(g, 9, 10, 6.5, 0xe0701e);
+    g.fillStyle(0xb8561a, 1);
+    g.fillRect(6, 4, 1.2, 12);
+    g.fillRect(11, 4, 1.2, 12);
+    g.fillStyle(0x3a5a2a, 1);
+    g.fillRect(8, 1, 2.5, 4);
+  });
+  makeTexture(scene, 'pinecone', 14, 10, (g) => {
+    g.fillStyle(OUTLINE, 1);
+    g.fillEllipse(7, 5, 14, 10);
+    g.fillStyle(0x8a5a2f, 1);
+    g.fillEllipse(7, 5, 11, 7);
+    g.lineStyle(1, 0xd0a060, 1);
+    for (const x of [4, 7, 10]) g.lineBetween(x, 2, x + 1.5, 8);
+  });
+  makeTexture(scene, 'rockBall', 26, 22, (g) => {
+    g.fillStyle(0x6f665c, 1);
+    g.fillPoints(points(3, 15, 5, 6, 13, 2, 22, 5, 24, 14, 17, 20, 7, 20), true);
+    g.fillStyle(0xb8ae9f, 1);
+    g.fillPoints(points(7, 8, 13, 4, 19, 7, 13, 11), true);
+    g.lineStyle(2, OUTLINE, 1);
+    g.strokePoints(points(3, 15, 5, 6, 13, 2, 22, 5, 24, 14, 17, 20, 7, 20), true);
+  });
+  makeTexture(scene, 'goo', 100, 62, (g) => {
+    const blobs = [[50, 31, 30], [26, 34, 18], [74, 30, 20], [40, 18, 14], [62, 44, 15], [16, 26, 9], [86, 40, 9]];
+    g.fillStyle(0x4f7a1e, 0.85);
+    for (const [x, y, r] of blobs) g.fillEllipse(x, y, r * 2, r * 1.3);
+    g.fillStyle(0x8fd13a, 0.85);
+    for (const [x, y, r] of blobs) g.fillEllipse(x - 2, y - 2, r * 1.6, r);
+    g.fillStyle(0xd8f58a, 0.9);
+    g.fillCircle(44, 26, 3);
+    g.fillCircle(70, 28, 2);
+    g.fillCircle(30, 32, 2);
+  });
+  makeTexture(scene, 'flame', 14, 18, (g) => {
+    g.fillStyle(0xe0482f, 1);
+    g.fillCircle(7, 12, 6);
+    g.fillTriangle(1.5, 11, 12.5, 11, 7, 0);
+    g.fillStyle(0xffb020, 1);
+    g.fillCircle(7, 13, 4);
+    g.fillTriangle(3.5, 12, 10.5, 12, 7, 4);
+    g.fillStyle(0xfff3a0, 1);
+    g.fillCircle(7, 14, 2);
+  });
 
   // Soft shadow under characters and coins
   makeTexture(scene, 'shadow', 32, 12, (g) => {

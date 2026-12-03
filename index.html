@@ -45,6 +45,15 @@
       </span>
     </div>
 
+    <!-- In-game pause button (top left, next to the health bar). Shown only
+         while a level is being played; Esc does the same. -->
+    <button id="pause-btn" type="button" hidden>
+      <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+        <rect x="3" y="2" width="3.6" height="12" rx="1.2" fill="currentColor" />
+        <rect x="9.4" y="2" width="3.6" height="12" rx="1.2" fill="currentColor" />
+      </svg>
+    </button>
+
     <!-- Sound toggle: a speaker icon, always visible (the M key does the same).
          ui.js swaps the icon between "on" and "muted". -->
     <button id="sound-btn" class="corner-icon" type="button" title="Mute sound (M)" aria-label="Mute sound (M)"></button>
