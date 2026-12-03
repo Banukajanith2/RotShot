@@ -4,13 +4,15 @@ import { buildWorld, ySortDepth, DEPTH } from './world.js';
 import { Ambience } from './nature.js';
 import {
   showMainMenu, showMultiplayerMenu, showMultiplayerSettings, showAchievements,
-  showSettings, showControls, isCapturingKey,
+  showSettings, showControls, isCapturingKey, showConnecting, showJoinLobby, showLobby,
 } from '../ui.js';
 import { settings } from '../settings.js';
 import { loadTopRuns, clearRuns } from '../runs.js';
 import { load, save } from '../storage.js';
 import { audio } from '../audio.js';
-import { STORAGE_KEYS, SOLO } from '../../shared/constants.js';
+import { net } from '../net.js';
+import { t } from '../i18n.js';
+import { STORAGE_KEYS, SOLO, MP, normalizeCode, formatCode } from '../../shared/constants.js';
 import { CHAR_ORIGIN_X, CHAR_ORIGIN_Y, WALK_FRAMES } from '../textures.js';
 
 const MENU_WORLD_W = 2000;
@@ -22,7 +24,16 @@ export default class MenuScene extends Phaser.Scene {
     super('MenuScene');
   }
 
+  // data.view: open this menu first (e.g. 'lobby' after a co-op game);
+  // data.error: message for the Multiplayer menu (e.g. "the host left")
+  init(data) {
+    this.startView = data?.view ?? 'main';
+    this.startError = data?.error ?? '';
+  }
+
   create() {
+    // Multiplayer menu state (errors to show once, the code being typed, ...)
+    this.mp = { token: 0, error: this.startError, joinCode: '', joinError: '', waking: false, connectFrom: 'multiplayer' };
     const world = buildWorld(this, MENU_WORLD_W, MENU_WORLD_H, { seed: 'menu' });
     this.blockers = [...world.rocks, ...world.trunks];
     this.river = world.river;
@@ -48,7 +59,7 @@ export default class MenuScene extends Phaser.Scene {
 
     // Starts after the first click or key press if the browser blocks autoplay
     audio.playMusic('musicMenu');
-    this.showView('main');
+    this.showView(this.startView);
 
     // Esc goes back one menu. (While Settings > Controls waits for a key, the
     // rebind handler swallows Esc first, so it only cancels the rebind.)
@@ -60,9 +71,26 @@ export default class MenuScene extends Phaser.Scene {
     const stopListening = settings.onChange((key) => {
       if (key === 'language' || key === 'keys') this.showView(this.view, false);
     });
+
+    const stopNet = [
+      net.on('lobby:update', () => {
+        if (this.view === 'lobby') this.showView('lobby', false);
+      }),
+      net.on('lobby:closed', (info) => {
+        if (this.view !== 'lobby') return;
+        this.mp.error = t(info?.reason === 'hostLeft' ? 'err.hostLeft' : 'err.disconnected');
+        this.showView('multiplayer');
+      }),
+      // The host pressed Start: everyone in the lobby goes into the game
+      net.on('game:start', () => {
+        if (this.view === 'lobby') this.scene.start('CoopScene');
+      }),
+    ];
+
     this.events.once('shutdown', () => {
       window.removeEventListener('keydown', onKey);
       stopListening();
+      stopNet.forEach((stop) => stop());
     });
   }
 
@@ -73,6 +101,8 @@ export default class MenuScene extends Phaser.Scene {
   // -------------------------------------------------------------------------
   // Menu navigation
   //   main -> multiplayer -> mpSettings
+  //                       -> (mpConnecting) -> lobby
+  //                       -> mpJoin -> (mpConnecting) -> lobby
   //   main -> achievements
   //   main -> settings -> controls
   // Every sub-menu has a Back button; Esc also goes back one step.
@@ -81,12 +111,53 @@ export default class MenuScene extends Phaser.Scene {
     this.view = view;
     const go = (next) => () => this.showView(next);
     switch (view) {
-      case 'multiplayer':
+      case 'multiplayer': {
+        net.wake(); // a sleeping free server starts waking up right away
+        const error = this.mp.error;
+        this.mp.error = ''; // show each error once
         return showMultiplayerMenu({
           animate,
-          lobbiesEnabled: false, // lobbies arrive in Phase 3
+          lobbiesEnabled: true,
+          error,
+          onCreateLobby: () => this.createLobby(),
+          onJoinLobby: () => {
+            this.mp.joinError = '';
+            this.showView('mpJoin');
+          },
           onSettings: go('mpSettings'),
           onBack: go('main'),
+        });
+      }
+      case 'mpJoin':
+        return showJoinLobby({
+          animate,
+          code: this.mp.joinCode,
+          error: this.mp.joinError,
+          onInput: (code) => (this.mp.joinCode = code),
+          onJoin: (code) => this.joinLobby(code),
+          onBack: () => this.goBack(),
+        });
+      case 'mpConnecting':
+        return showConnecting({ animate, waking: this.mp.waking, onBack: () => this.goBack() });
+      case 'lobby':
+        if (!net.lobby) return this.showView('multiplayer', animate);
+        return showLobby({
+          animate,
+          lobby: net.lobby,
+          you: net.id,
+          codeText: formatCode(net.lobby.code),
+          maxPlayers: MP.MAX_PLAYERS,
+          minPlayers: MP.MIN_PLAYERS,
+          canStart: true,
+          onColor: (color) => {
+            settings.set('mpColor', color);
+            net.setColor(color);
+          },
+          onStart: async () => {
+            const res = await net.startGame();
+            if (!res?.ok && this.view === 'lobby') this.showView('lobby', false);
+          },
+          onBack: () => this.goBack(),
         });
       case 'mpSettings':
         return showMultiplayerSettings({ animate, onBack: go('multiplayer') });
@@ -121,11 +192,89 @@ export default class MenuScene extends Phaser.Scene {
 
   // Where Back (and Esc) leads from each view
   goBack() {
-    const parent = { multiplayer: 'main', achievements: 'main', settings: 'main', controls: 'settings', mpSettings: 'multiplayer' };
-    if (parent[this.view]) {
-      audio.play('uiClick');
-      this.showView(parent[this.view]);
+    const parent = {
+      multiplayer: 'main',
+      achievements: 'main',
+      settings: 'main',
+      controls: 'settings',
+      mpSettings: 'multiplayer',
+      mpJoin: 'multiplayer',
+      mpConnecting: this.mp.connectFrom,
+      lobby: 'multiplayer',
+    };
+    if (!parent[this.view]) return;
+    if (this.view === 'mpConnecting') {
+      this.mp.token++; // ignore the result of the request we are cancelling
+      net.abortConnect();
     }
+    if (this.view === 'lobby') net.leaveLobby();
+    audio.play('uiClick');
+    this.showView(parent[this.view]);
+  }
+
+  // -------------------------------------------------------------------------
+  // Multiplayer: connect, then create or join a lobby
+  // -------------------------------------------------------------------------
+  playerName() {
+    return load(STORAGE_KEYS.NAME, '').trim().slice(0, MP.NAME_MAX);
+  }
+
+  /**
+   * Show "Connecting..." (from `from`), connect, then run `request`.
+   * Returns the request's result, or null if cancelled or unreachable.
+   */
+  async connectThen(from, request) {
+    const token = ++this.mp.token;
+    this.mp.connectFrom = from;
+    this.mp.waking = false;
+    this.showView('mpConnecting');
+    try {
+      await net.connect({
+        onSlow: () => {
+          if (token !== this.mp.token || this.view !== 'mpConnecting') return;
+          this.mp.waking = true;
+          this.showView('mpConnecting', false);
+        },
+      });
+    } catch (err) {
+      if (token !== this.mp.token || err.message === 'cancelled') return null;
+      if (from === 'mpJoin') this.mp.joinError = t('err.connect');
+      else this.mp.error = t('err.connect');
+      this.showView(from);
+      return null;
+    }
+    if (token !== this.mp.token) return null;
+    const res = await request();
+    if (token !== this.mp.token || !this.scene.isActive()) {
+      if (res?.ok) net.leaveLobby(); // cancelled while it was being created
+      return null;
+    }
+    return res;
+  }
+
+  async createLobby() {
+    const res = await this.connectThen('multiplayer', () => net.createLobby(this.playerName(), settings.get('mpColor')));
+    if (!res) return;
+    if (res.ok) return this.showView('lobby');
+    this.mp.error = t('err.generic');
+    this.showView('multiplayer');
+  }
+
+  async joinLobby(typed) {
+    const code = normalizeCode(typed);
+    if (code.length !== MP.CODE_LENGTH) {
+      this.mp.joinError = t('err.badCode');
+      return this.showView('mpJoin', false);
+    }
+    const res = await this.connectThen('mpJoin', () => net.joinLobby(code, this.playerName(), settings.get('mpColor')));
+    if (!res) return;
+    if (res.ok) {
+      this.mp.joinCode = '';
+      return this.showView('lobby');
+    }
+    const known = { badCode: 'err.badCode', notFound: 'err.notFound', full: 'err.full', started: 'err.started' };
+    this.mp.joinError = t(known[res.error] ?? 'err.generic');
+    this.showView('mpJoin');
   }
 
   update(time, delta) {

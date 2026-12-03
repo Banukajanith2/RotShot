@@ -75,6 +75,14 @@ export function escapeHtml(text) {
     .replace(/'/g, '&#39;');
 }
 
+/**
+ * A multiplayer player's display name: what they typed, or "Player 2" (in the
+ * viewer's language) if they left the name empty. Not escaped.
+ */
+export function playerLabel(p) {
+  return p.name || t('mp.playerN', { n: p.num });
+}
+
 // Replace the current panel. `animate` = false avoids the pop-in when we
 // only refresh the same panel (for example after buying an upgrade).
 function showPanel(html, { wide = false, animate = true } = {}) {
@@ -200,6 +208,8 @@ const STAT_ICONS = {
   kills: `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 1.5c-3.3 0-5.7 2.3-5.7 5.3 0 1.8.8 3.1 2 3.9V13h1.6v-1.4h1.3V13h1.6v-1.4h1.3V13h1.6v-2.3c1.2-.8 2-2.1 2-3.9 0-3-2.4-5.3-5.7-5.3z" fill="#3b2414"/><circle cx="5.7" cy="7.2" r="1.5" fill="#fff3dc"/><circle cx="10.3" cy="7.2" r="1.5" fill="#fff3dc"/></svg>`,
   // flame
   streak: `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8.6 1C9 4 12.5 5.5 12.5 9.6 12.5 12.6 10.4 15 8 15s-4.5-2.2-4.5-5c0-2.3 1.3-3.6 2.4-4.6.1 1.4.7 2.3 1.6 2.6C7.3 6 6.7 3.5 8.6 1z" fill="#e0582a" stroke="#3b2414" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 14c-1.1 0-2-.9-2-2.2 0-1.2.9-2 1.6-2.8.2 1 .8 1.5 1.3 1.6.2-.6.1-1.3.1-1.3.6.6 1 1.4 1 2.4C10 13.1 9.1 14 8 14z" fill="#ffd970"/></svg>`,
+  // green cross (revives in co-op)
+  revives: `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M6 1.8h4v4.2h4.2v4H10v4.2H6V10H1.8V6H6z" fill="#6cc24a" stroke="#3b2414" stroke-width="1.4" stroke-linejoin="round"/></svg>`,
   // coin
   coins: `<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="8" cy="8" r="6.6" fill="#f2b33d" stroke="#8a5a10" stroke-width="1.6"/><circle cx="7.2" cy="7.2" r="2.6" fill="#ffd970"/></svg>`,
 };
@@ -267,6 +277,7 @@ export function showAchievements(o) {
  * @param {() => void} [o.onJoinLobby]
  * @param {() => void} o.onSettings
  * @param {() => void} o.onBack
+ * @param {string} [o.error] message shown under the buttons (e.g. "the host left")
  */
 export function showMultiplayerMenu(o) {
   const tip = o.lobbiesEnabled ? '' : `data-tip="${escapeHtml(t('multi.comingSoon'))}"`;
@@ -280,12 +291,173 @@ export function showMultiplayerMenu(o) {
       <span class="tooltip" ${tip}><button id="btn-join" class="btn" ${disabled}>${t('multi.join')}</button></span>
       <button id="btn-mp-settings" class="btn secondary">${t('multi.settings')}</button>
     </div>
+    ${o.error ? `<p class="error-text" role="alert">${escapeHtml(o.error)}</p>` : ''}
   `,
     { animate: o.animate !== false }
   );
   onClick(panel, 'btn-create', o.onCreateLobby);
   onClick(panel, 'btn-join', o.onJoinLobby);
   onClick(panel, 'btn-mp-settings', o.onSettings);
+  onClick(panel, 'btn-back', o.onBack);
+}
+
+// ---------------------------------------------------------------------------
+// Connecting to the multiplayer server
+// ---------------------------------------------------------------------------
+/**
+ * @param {object} o
+ * @param {boolean} o.waking   it is taking a while: explain the server is waking up
+ * @param {boolean} [o.animate]
+ * @param {() => void} o.onBack  cancel
+ */
+export function showConnecting(o) {
+  const panel = showPanel(
+    `
+    ${panelHeader(t('net.connecting'))}
+    <div class="spinner" aria-hidden="true"></div>
+    <p class="muted-text" role="status">${o.waking ? t('net.waking') : '&nbsp;'}</p>
+  `,
+    { animate: o.animate !== false }
+  );
+  onClick(panel, 'btn-back', o.onBack);
+}
+
+// ---------------------------------------------------------------------------
+// Join a lobby by invite code
+// ---------------------------------------------------------------------------
+/** "abcd" -> "ABC D": capitals, no symbols, a space after the first 3. */
+function formatTypedCode(text) {
+  const bare = text.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  return bare.length > 3 ? `${bare.slice(0, 3)} ${bare.slice(3)}` : bare;
+}
+
+/**
+ * @param {object} o
+ * @param {string} [o.code]   code typed so far
+ * @param {string} [o.error]  message to show under the field
+ * @param {boolean} [o.animate]
+ * @param {(code: string) => void} o.onInput
+ * @param {(code: string) => void} o.onJoin
+ * @param {() => void} o.onBack
+ */
+export function showJoinLobby(o) {
+  const panel = showPanel(
+    `
+    ${panelHeader(t('join.title'))}
+    <div class="stack">
+      <div>
+        <label class="field" for="code-input">${t('join.code')}</label>
+        <input id="code-input" class="code-input" type="text" maxlength="7" placeholder="ABC DEF"
+          autocomplete="off" autocapitalize="characters" spellcheck="false" value="${escapeHtml(formatTypedCode(o.code ?? ''))}" />
+      </div>
+      <p class="error-text" role="alert">${o.error ? escapeHtml(o.error) : ''}</p>
+      <button id="btn-join-go" class="btn">${t('join.button')}</button>
+    </div>
+  `,
+    { animate: o.animate !== false }
+  );
+  const input = panel.querySelector('#code-input');
+  input.addEventListener('input', () => {
+    input.value = formatTypedCode(input.value);
+    o.onInput(input.value);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') o.onJoin(input.value);
+  });
+  onClick(panel, 'btn-join-go', () => o.onJoin(input.value));
+  onClick(panel, 'btn-back', o.onBack);
+  input.focus();
+}
+
+// ---------------------------------------------------------------------------
+// Lobby: invite code, players, colours, Start (host only)
+// ---------------------------------------------------------------------------
+/**
+ * @param {object} o
+ * @param {{code:string, hostId:string, players:Array<{id:string,name:string,color:number}>}} o.lobby
+ * @param {string} o.you        our player id
+ * @param {string} o.codeText   the code formatted for display ("ABC DEF")
+ * @param {number} o.maxPlayers
+ * @param {number} o.minPlayers
+ * @param {boolean} o.canStart  false until co-op games exist
+ * @param {boolean} [o.animate]
+ * @param {(color: number) => void} o.onColor
+ * @param {() => void} o.onStart
+ * @param {() => void} o.onBack  leave the lobby
+ */
+export function showLobby(o) {
+  const { lobby } = o;
+  const isHost = lobby.hostId === o.you;
+  const me = lobby.players.find((p) => p.id === o.you);
+
+  const rows = [];
+  for (let i = 0; i < o.maxPlayers; i++) {
+    const p = lobby.players[i];
+    if (!p) {
+      rows.push(`<div class="lobby-player empty"><span class="dot"></span><span class="lobby-name">${t('lobby.empty')}</span></div>`);
+      continue;
+    }
+    const tags = [
+      p.id === lobby.hostId ? `<span class="tag host">${t('lobby.host')}</span>` : '',
+      p.id === o.you ? `<span class="tag">${t('lobby.you')}</span>` : '',
+    ].join('');
+    rows.push(
+      `<div class="lobby-player"><span class="dot" style="--dot:${MP_COLORS[p.color].css}"></span><span class="lobby-name">${escapeHtml(playerLabel(p))}</span>${tags}</div>`
+    );
+  }
+
+  const taken = new Set(lobby.players.filter((p) => p.id !== o.you).map((p) => p.color));
+  const swatches = MP_COLORS.map((c, i) => {
+    const label = escapeHtml(t(c.key));
+    return `<button class="swatch${me?.color === i ? ' on' : ''}" data-color="${i}" style="--swatch:${c.css}" title="${label}" aria-label="${label}" ${taken.has(i) ? 'disabled' : ''}></button>`;
+  }).join('');
+
+  let action;
+  if (isHost) {
+    const enough = lobby.players.length >= o.minPlayers;
+    const tip = !o.canStart ? t('multi.comingSoon') : enough ? '' : t('lobby.needPlayers');
+    action = `<span class="tooltip" ${tip ? `data-tip="${escapeHtml(tip)}"` : ''}><button id="btn-start" class="btn" ${o.canStart && enough ? '' : 'disabled'}>${t('lobby.start')}</button></span>`;
+  } else {
+    action = `<p class="muted-text">${t('lobby.waitHost')}</p>`;
+  }
+
+  const panel = showPanel(
+    `
+    ${panelHeader(t('lobby.title'))}
+    <p class="field-caption">${t('lobby.code')}</p>
+    <div class="lobby-code-row">
+      <span class="lobby-code" id="lobby-code">${escapeHtml(o.codeText)}</span>
+      <button id="btn-copy" class="btn small secondary">${t('lobby.copy')}</button>
+    </div>
+    <h3 class="settings-section">${t('lobby.players', { n: lobby.players.length, max: o.maxPlayers })}</h3>
+    <div class="lobby-players">${rows.join('')}</div>
+    <div class="settings-list">${settingRow(t('lobby.color'), `<div class="choices">${swatches}</div>`)}</div>
+    <div class="stack lobby-action">${action}</div>
+  `,
+    { animate: o.animate !== false }
+  );
+
+  const copy = panel.querySelector('#btn-copy');
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(o.codeText);
+    } catch {
+      // Clipboard blocked: select the code so the player can copy it by hand
+      const range = document.createRange();
+      range.selectNodeContents(panel.querySelector('#lobby-code'));
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    copy.textContent = t('lobby.copied');
+    setTimeout(() => {
+      if (copy.isConnected) copy.textContent = t('lobby.copy');
+    }, 1500);
+  });
+  panel.querySelectorAll('[data-color]').forEach((btn) => {
+    btn.addEventListener('click', () => o.onColor(Number(btn.dataset.color)));
+  });
+  onClick(panel, 'btn-start', o.onStart);
   onClick(panel, 'btn-back', o.onBack);
 }
 
@@ -517,6 +689,8 @@ export function showMultiplayerSettings(o) {
  * @param {boolean} [o.animate]
  * @param {(key: string) => void} o.onBuy
  * @param {() => void} o.onNext
+ * @param {string} [o.nextLabel]     co-op: "Ready" / "Waiting for team (1/3)"
+ * @param {boolean} [o.nextDisabled] co-op: already marked ready
  */
 export function showShop(o) {
   const rows = Object.entries(UPGRADES)
@@ -547,7 +721,7 @@ export function showShop(o) {
     <p class="coins">${t('shop.coins', { n: o.coins })}</p>
     <p class="muted-text">${t('shop.health', { hp: Math.ceil(o.hp), max: o.maxHp })}</p>
     <div class="stack" style="margin: 14px 0 18px">${rows}</div>
-    <button id="btn-next" class="btn">${t('shop.start', { n: o.level + 1 })}</button>
+    <button id="btn-next" class="btn" ${o.nextDisabled ? 'disabled' : ''}>${o.nextLabel ? escapeHtml(o.nextLabel) : t('shop.start', { n: o.level + 1 })}</button>
   `,
     { wide: true, animate: o.animate !== false }
   );
@@ -633,4 +807,72 @@ export function showPauseMenu(o) {
   `);
   onClick(panel, 'btn-continue', o.onContinue);
   onClick(panel, 'btn-pause-menu', o.onMenu);
+}
+
+// ---------------------------------------------------------------------------
+// Co-op: in-game menu (Esc). The game keeps running for the team meanwhile.
+// ---------------------------------------------------------------------------
+/**
+ * @param {object} o
+ * @param {() => void} o.onContinue
+ * @param {() => void} o.onLeave
+ */
+export function showCoopMenu(o) {
+  const panel = showPanel(`
+    <h2>${t('coop.menuTitle')}</h2>
+    <div class="stack">
+      <button id="btn-continue" class="btn">${t('pause.continue')}</button>
+      <button id="btn-leave" class="btn secondary">${t('coop.leave')}</button>
+    </div>
+    <p class="muted-text">${t('coop.menuHint')}</p>
+  `);
+  onClick(panel, 'btn-continue', o.onContinue);
+  onClick(panel, 'btn-leave', o.onLeave);
+}
+
+// ---------------------------------------------------------------------------
+// Co-op: game over with the team's scores
+// ---------------------------------------------------------------------------
+/**
+ * @param {object} o
+ * @param {number} o.level  the level the team reached
+ * @param {Array<{id:string, name:string, num:number, color:number, kills:number, coins:number, revives:number}>} o.players
+ * @param {string} o.you
+ * @param {() => void} o.onLobby
+ * @param {() => void} o.onMenu
+ */
+export function showCoopOver(o) {
+  // Ranked by kills (coins break a tie); number 1 is the top player
+  const ranked = [...o.players].sort((a, b) => b.kills - a.kills || b.coins - a.coins);
+  const rows = ranked
+    .map((p, i) => {
+      const color = MP_COLORS[p.color]?.css ?? '#fff3dc';
+      const you = p.id === o.you ? `<span class="tag">${t('lobby.you')}</span>` : '';
+      const top = i === 0 ? `<span class="tag host">${t('coop.topPlayer')}</span>` : '';
+      return `
+      <div class="lobby-player result-row rank-${i + 1}">
+        <span class="medal small">${i + 1}</span>
+        <span class="dot" style="--dot:${color}"></span>
+        <div class="result-main">
+          <div class="result-top"><span class="lobby-name">${escapeHtml(playerLabel(p))}</span>${top}${you}</div>
+          <div class="result-stats">
+            ${runStat('kills', t('ach.kills'), p.kills)}
+            ${runStat('coins', t('ach.coins'), p.coins)}
+            ${runStat('revives', t('coop.revives'), p.revives ?? 0)}
+          </div>
+        </div>
+      </div>`;
+    })
+    .join('');
+  const panel = showPanel(`
+    <h2>${t('over.title')}</h2>
+    <p class="coins">${t('coop.reached', { n: o.level })}</p>
+    <div class="lobby-players">${rows}</div>
+    <div class="row">
+      <button id="btn-lobby" class="btn">${t('coop.toLobby')}</button>
+      <button id="btn-menu" class="btn secondary">${t('over.menu')}</button>
+    </div>
+  `);
+  onClick(panel, 'btn-lobby', o.onLobby);
+  onClick(panel, 'btn-menu', o.onMenu);
 }

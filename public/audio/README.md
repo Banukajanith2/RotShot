@@ -51,6 +51,9 @@ Note: running `npm run sounds` again overwrites the default `.wav` files in this
 | `blower`        | `blower.wav`        | Leaf Blower running. |
 | `sprintWarn`    | `sprintWarn.wav`    | A Sprinter crouches before dashing. |
 | `sparkZap`      | `sparkZap.wav`      | A Sparky elite's death burst. |
+| `shoutSave`     | `shoutSave.wav`     | Co-op: a downed teammate shouts "Save Me!" (everyone hears it). |
+| `shoutKeepGoing`| `shoutKeepGoing.wav`| Co-op: a downed or out teammate shouts "Keep Going!". |
+| `shoutWatchOut` | `shoutWatchOut.wav` | Co-op: a downed or out teammate shouts "Watch Out!". |
 | `musicMenu`     | `musicMenu.wav`     | Looping music on the main menu and in lobbies. |
 | `musicSolo`     | `musicSolo.wav`     | Looping music during single player. |
 | `musicPvp`      | `musicPvp.wav`      | Looping music during a PvP match. |

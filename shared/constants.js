@@ -183,3 +183,52 @@ export const SPECIAL_GUNS = {
   blower: { label: 'Leaf Blower', ammo: 100, tickMs: 100, range: 180, coneDeg: 70, damageMult: 0.45, push: 380, pushMs: 260 },
   pinecone: { label: 'Pinecone Ricochet', ammo: 45, fireMs: 170, damageMult: 1.3, bounces: 3, speed: 700 },
 };
+
+// ---------------------------------------------------------------------------
+// Multiplayer (co-op against zombies). Shared by the server and the client.
+// ---------------------------------------------------------------------------
+export const MP = {
+  SERVER_PORT: 3000,
+  MAX_PLAYERS: 3,
+  MIN_PLAYERS: 2, // the host needs at least this many players to start
+  CODE_LENGTH: 6, // invite codes look like "ABC DEF"
+  // No 0/O or 1/I, so codes are easy to read out loud and type
+  CODE_ALPHABET: 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789',
+  NAME_MAX: 16,
+  COLORS: 4, // number of player colours (blue, red, green, purple)
+  CONNECT_TIMEOUT_MS: 75000, // a sleeping free server can take about a minute to wake
+  WAKING_HINT_MS: 2500, // show "waking up the server" after this long
+};
+
+/** Turn any typed invite code into the bare 6 characters ("abc def" -> "ABCDEF"). */
+export function normalizeCode(text) {
+  return String(text ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+/** "ABCDEF" -> "ABC DEF" for display. */
+export function formatCode(code) {
+  return code.length === MP.CODE_LENGTH ? `${code.slice(0, 3)} ${code.slice(3)}` : code;
+}
+
+// ---------------------------------------------------------------------------
+// Co-op game (host-authoritative: the host's browser runs the zombies)
+// ---------------------------------------------------------------------------
+export const COOP = {
+  WORLD_SNAPSHOT_MS: 66, // host sends zombie positions about 15 times a second
+  PLAYER_STATE_MS: 50, // every player sends their own position 20 times a second
+  SMOOTHING: 14, // how fast other players and zombies glide to their latest position
+  SNAP_DISTANCE: 180, // further off than this: jump straight there
+  START_SPACING: 60, // players start side by side, this far apart
+  // Down and revive
+  REVIVE_RADIUS: 75, // revive area around a downed body (drawn on the ground; squashed to 0.7 high)
+  REVIVE_MS: 5000, // stand in the area this long to revive (you can keep shooting)
+  BLEED_OUT_MS: 20000, // a downed player who is not revived in time is out until the next level
+  REVIVE_HP_FRACTION: 0.35, // health after being revived
+  RESPAWN_HP_FRACTION: 0.5, // health for players who were out when the next level starts
+  REVIVE_INVULN_MS: 1500, // safe moment after getting up
+  GHOST_CAMERA_SPEED: 650, // a downed or out player looks around the map with WASD at this speed
+  SHOUT_MS: 5000, // a shout (Help Me! ...) bounces over the body this long
+  NEXT_LEVEL_COUNTDOWN_MS: 5000, // once everyone pressed Ready, the next level starts after this
+  // Other players' sounds get quieter with distance and are silent beyond this
+  HEARING_DISTANCE: 1300,
+};

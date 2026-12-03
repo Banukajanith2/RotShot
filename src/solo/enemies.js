@@ -69,7 +69,7 @@ export function createZombie(scene, kind, x, y, elite = null) {
   z.setOrigin(CHAR_ORIGIN_X, CHAR_ORIGIN_Y).setScale(def.scale);
   scene.setCircleBody(z, def.radius);
   z.setCollideWorldBounds(true);
-  z.setFlipX(scene.player.x < x);
+  z.setFlipX(scene.targetFor(z).x < x);
   z.shadow = scene.add.image(x, y, 'shadow').setDepth(DEPTH.SHADOW).setScale(def.scale);
 
   z.kind = kind;
@@ -138,7 +138,7 @@ export function updateSpecial(scene, z, time, delta) {
 // Sprinter: crouches (telegraph), then dashes in a straight line.
 function updateSprinter(scene, z, time) {
   const cfg = S.SPRINTER;
-  const p = scene.player;
+  const p = scene.targetFor(z);
   if (z.state === 'windup') {
     z.body.setVelocity(0, 0);
     if (time >= z.stateEnds) {
@@ -166,14 +166,20 @@ function updateSprinter(scene, z, time) {
   if (d < cfg.TRIGGER_DIST && sameSide && time >= (z.nextDashAt || 0)) {
     z.state = 'windup';
     z.stateEnds = time + cfg.WINDUP_MS;
-    z.setScale(cfg.SCALE * 1.12, cfg.SCALE * 0.85); // crouch
     z.setFlipX(p.x < z.x);
     z.body.setVelocity(0, 0);
-    floatText(scene, z.x, z.y - z.height - 6, '!', '#ff5a4a', 26);
-    audio.play('sprintWarn');
+    sprintWarnFx(scene, z);
+    scene.fx('sprint', { id: z.netId });
     return true;
   }
   return false;
+}
+
+/** The sprinter crouches with a "!" before dashing. */
+export function sprintWarnFx(scene, z) {
+  z.setScale(S.SPRINTER.SCALE * 1.12, S.SPRINTER.SCALE * 0.85); // crouch
+  floatText(scene, z.x, z.y - z.height - 6, '!', '#ff5a4a', 26);
+  audio.play('sprintWarn');
 }
 
 // Golden zombie: flees from the player, leaves sparkles, escapes in time.
@@ -191,9 +197,9 @@ function updateGolden(scene, z, time) {
   return false; // movement handled by the scene using fleeTarget()
 }
 
-/** Where a fleeing golden zombie wants to go: straight away from the player. */
+/** Where a fleeing golden zombie wants to go: straight away from the nearest player. */
 export function fleeTarget(scene, z) {
-  const p = scene.player;
+  const p = scene.targetFor(z);
   const d = Math.hypot(z.x - p.x, z.y - p.y) || 1;
   return {
     x: Phaser.Math.Clamp(z.x + ((z.x - p.x) / d) * 200, 60, SOLO.WORLD_WIDTH - 60),
@@ -242,7 +248,7 @@ export function startTunnelling(scene, z) {
 
 /** Move a tunnelling digger. Returns true while it is still underground. */
 export function updateTunnel(scene, z, time, delta) {
-  const p = scene.player;
+  const p = scene.targetFor(z);
   const dx = p.x - z.x;
   const dy = p.y - z.y;
   const d = Math.hypot(dx, dy) || 1;
@@ -273,28 +279,18 @@ export function updateTunnel(scene, z, time, delta) {
 // ---------------------------------------------------------------------------
 function updateBrute(scene, z, time) {
   const B = S.BRUTE;
-  const p = scene.player;
+  const p = scene.targetFor(z);
   const d = Math.hypot(p.x - z.x, p.y - z.y);
 
   if (z.state === 'slam') {
     z.body.setVelocity(0, 0);
     // Telegraph: a red circle growing to the slam size
-    const k = 1 - (z.stateEnds - time) / B.SLAM_WINDUP_MS;
-    z.telegraph.clear();
-    z.telegraph.fillStyle(0xd23a26, 0.12 + 0.18 * k);
-    z.telegraph.fillEllipse(z.x, z.y, B.SLAM_RADIUS * 2 * k, B.SLAM_RADIUS * 1.2 * k);
-    z.telegraph.lineStyle(3, 0xff5a4a, 0.8);
-    z.telegraph.strokeEllipse(z.x, z.y, B.SLAM_RADIUS * 2, B.SLAM_RADIUS * 1.2);
+    drawSlamFx(z, 1 - (z.stateEnds - time) / B.SLAM_WINDUP_MS);
     if (time >= z.stateEnds) {
-      z.telegraph.destroy();
-      z.telegraph = null;
-      z.setScale(B.SCALE);
-      ring(scene, z.x, z.y, B.SLAM_RADIUS, 0xffe0b0, 420, 10);
-      dirtBurst(scene, z.x, z.y, true, 14);
-      audio.play('bossSlam');
+      slamFx(scene, z);
       // Same squashed-circle shape as the telegraph
-      const inside = Math.hypot((p.x - z.x) / B.SLAM_RADIUS, (p.y - z.y) / (B.SLAM_RADIUS * 0.6)) <= 1;
-      if (inside) scene.hurtPlayer(B.SLAM_DAMAGE);
+      scene.areaDamage(z.x, z.y, B.SLAM_RADIUS, B.SLAM_RADIUS * 0.6, B.SLAM_DAMAGE);
+      scene.fx('slam', { id: z.netId });
       z.state = 'chase';
       z.nextSlamAt = time + B.SLAM_COOLDOWN_MS;
     }
@@ -318,35 +314,79 @@ function updateBrute(scene, z, time) {
   if (d < B.SLAM_RANGE && time >= (z.nextSlamAt || 0)) {
     z.state = 'slam';
     z.stateEnds = time + B.SLAM_WINDUP_MS;
-    z.telegraph = scene.add.graphics().setDepth(DEPTH.EFFECT_LOW + 0.5);
-    z.setScale(B.SCALE * 0.95, B.SCALE * 1.08); // rear up
+    startSlamFx(scene, z);
+    scene.fx('slamStart', { id: z.netId });
     return true;
   }
-  const onScreen = scene.cameras.main.worldView.contains(z.x, z.y - 40);
+  const onScreen = scene.canSee(z.x, z.y - 40);
   if (d > B.THROW_MIN_DIST && onScreen && time >= (z.nextThrowAt || 0)) {
     z.state = 'throw';
     z.stateEnds = time + B.THROW_WINDUP_MS;
-    z.heldRock = scene.add.image(z.x, z.y - z.height - 12, 'rockBall').setScale(1.4).setDepth(DEPTH.EFFECT_HIGH);
+    holdRockFx(scene, z);
     z.setFlipX(p.x < z.x);
+    scene.fx('hold', { id: z.netId });
     return true;
   }
   return false;
 }
 
-// Lob a rock at where the player is now. A red marker shows where it lands.
+// Lob a rock at where the target player is now. A red marker shows where it lands.
 function throwRock(scene, z) {
   const B = S.BRUTE;
-  const tx = scene.player.x;
-  const ty = scene.player.y;
+  const p = scene.targetFor(z);
+  scene.fx('throw', { x: Math.round(z.x), y: Math.round(z.y), h: Math.round(z.height), tx: Math.round(p.x), ty: Math.round(p.y) });
+  rockFlightFx(scene, z.x, z.y, z.height, p.x, p.y, (x, y) => scene.areaDamage(x, y, B.THROW_RADIUS, B.THROW_RADIUS * 0.6, B.THROW_DAMAGE));
+}
+
+// ---------------------------------------------------------------------------
+// Brute visuals (also played by co-op guests, who only watch the host's boss)
+// ---------------------------------------------------------------------------
+/** The slam's warning circle starts growing (drawn by updateBrute / co-op). */
+export function startSlamFx(scene, z) {
+  z.telegraph?.destroy();
+  z.telegraph = scene.add.graphics().setDepth(DEPTH.EFFECT_LOW + 0.5);
+  z.setScale(S.BRUTE.SCALE * 0.95, S.BRUTE.SCALE * 1.08); // rear up
+}
+
+/** Draw the slam warning at progress k (0..1). */
+export function drawSlamFx(z, k) {
+  const B = S.BRUTE;
+  z.telegraph.clear();
+  z.telegraph.fillStyle(0xd23a26, 0.12 + 0.18 * k);
+  z.telegraph.fillEllipse(z.x, z.y, B.SLAM_RADIUS * 2 * k, B.SLAM_RADIUS * 1.2 * k);
+  z.telegraph.lineStyle(3, 0xff5a4a, 0.8);
+  z.telegraph.strokeEllipse(z.x, z.y, B.SLAM_RADIUS * 2, B.SLAM_RADIUS * 1.2);
+}
+
+/** The slam lands: shock ring, dirt and sound. */
+export function slamFx(scene, z) {
+  const B = S.BRUTE;
+  z.telegraph?.destroy();
+  z.telegraph = null;
+  z.setScale(B.SCALE);
+  ring(scene, z.x, z.y, B.SLAM_RADIUS, 0xffe0b0, 420, 10);
+  dirtBurst(scene, z.x, z.y, true, 14);
+  audio.play('bossSlam');
+}
+
+/** The Brute lifts a rock over its head. */
+export function holdRockFx(scene, z) {
+  z.heldRock?.destroy();
+  z.heldRock = scene.add.image(z.x, z.y - z.height - 12, 'rockBall').setScale(1.4).setDepth(DEPTH.EFFECT_HIGH);
+}
+
+/** A thrown rock flies from the Brute (fx, fy) to (tx, ty); onHit runs where it lands. */
+export function rockFlightFx(scene, fx, fy, height, tx, ty, onHit) {
+  const B = S.BRUTE;
   const marker = scene.add.graphics().setDepth(DEPTH.EFFECT_LOW + 0.5);
   marker.lineStyle(3, 0xff5a4a, 0.9).strokeEllipse(tx, ty, B.THROW_RADIUS * 2, B.THROW_RADIUS * 1.2);
   marker.fillStyle(0xd23a26, 0.18).fillEllipse(tx, ty, B.THROW_RADIUS * 2, B.THROW_RADIUS * 1.2);
   scene.lob({
     texture: 'rockBall',
     scale: 1.4,
-    fromX: z.x,
-    fromY: z.y,
-    startHeight: z.height + 12,
+    fromX: fx,
+    fromY: fy,
+    startHeight: height + 12,
     toX: tx,
     toY: ty,
     duration: B.THROW_FLIGHT_MS,
@@ -357,8 +397,7 @@ function throwRock(scene, z) {
       ring(scene, x, y, B.THROW_RADIUS, 0xd8cbb5, 300, 6);
       dirtBurst(scene, x, y, true, 10);
       audio.play('bossSlam', { volume: 0.6, rate: 1.3 });
-      const p = scene.player;
-      if (Math.hypot((p.x - x) / B.THROW_RADIUS, (p.y - y) / (B.THROW_RADIUS * 0.6)) <= 1) scene.hurtPlayer(B.THROW_DAMAGE);
+      onHit?.(x, y);
     },
   });
 }
@@ -402,7 +441,6 @@ export function sparkyBurst(scene, x, y) {
     audio.play('sparkZap');
     ring(scene, x, y, cfg.RADIUS, 0xffffff, 220, 8);
     sparkleBurst(scene, x, y - 10, 0xffe040, 16);
-    const p = scene.player;
-    if (Math.hypot((p.x - x) / cfg.RADIUS, (p.y - y) / (cfg.RADIUS * 0.6)) <= 1) scene.hurtPlayer(cfg.DAMAGE);
+    scene.areaDamage(x, y, cfg.RADIUS, cfg.RADIUS * 0.6, cfg.DAMAGE);
   });
 }

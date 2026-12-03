@@ -36,9 +36,10 @@ export function createPickup(scene, x, y, texture, lifetimeMs, glowColor) {
 
 /**
  * Bob, blink, expire and collect a list of pickups.
+ * `gate(p)` (optional, co-op) decides if touching one collects it now.
  * @returns the same list with collected / expired pickups removed
  */
-export function updatePickups(list, delta, time, player, radius, onCollect) {
+export function updatePickups(list, delta, time, player, radius, onCollect, gate) {
   return list.filter((p) => {
     p.life -= delta;
     const bob = Math.sin(time * 0.005 + p.phase) * 4;
@@ -49,7 +50,7 @@ export function updatePickups(list, delta, time, player, radius, onCollect) {
     const blinking = p.life < POWERUP.BLINK_MS;
     p.sprite.setVisible(!blinking || Math.floor(time / 120) % 2 === 0);
 
-    if (Math.hypot(player.x - p.x, player.y - p.y) < radius) {
+    if (Math.hypot(player.x - p.x, player.y - p.y) < radius && (!gate || gate(p))) {
       onCollect(p);
       destroyPickup(p);
       return false;
@@ -80,6 +81,7 @@ export class PowerUps {
     this.onInstant = onInstant;
     this.onGround = [];
     this.active = {}; // key -> ms left
+    this.gate = null; // co-op: (pickup) => collect it now?
   }
 
   /** Drop a power-up at (x, y). Random kind unless `key` is given. */
@@ -88,6 +90,7 @@ export class PowerUps {
     const p = createPickup(this.scene, x, y, POWERUPS[kind].texture, POWERUP.LIFETIME_MS, 0xfff3a0);
     p.kind = kind;
     this.onGround.push(p);
+    return p;
   }
 
   isActive(key) {
@@ -103,7 +106,7 @@ export class PowerUps {
 
   update(delta, time, player) {
     for (const key of Object.keys(this.active)) this.active[key] = Math.max(0, this.active[key] - delta);
-    this.onGround = updatePickups(this.onGround, delta, time, player, POWERUP.PICKUP_RADIUS, (p) => this.collect(p.kind, p.x, p.y));
+    this.onGround = updatePickups(this.onGround, delta, time, player, POWERUP.PICKUP_RADIUS, (p) => this.collect(p.kind, p.x, p.y), this.gate);
   }
 
   collect(kind, x, y) {

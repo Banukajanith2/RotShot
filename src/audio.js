@@ -44,6 +44,9 @@ export const SOUND_FILES = {
   blower: 'blower.wav',
   sprintWarn: 'sprintWarn.wav',
   sparkZap: 'sparkZap.wav',
+  shoutSave: 'shoutSave.wav',
+  shoutKeepGoing: 'shoutKeepGoing.wav',
+  shoutWatchOut: 'shoutWatchOut.wav',
   musicMenu: 'musicMenu.wav',
   musicSolo: 'musicSolo.wav',
   musicPvp: 'musicPvp.wav',
@@ -67,6 +70,9 @@ const BASE_VOLUME = {
   bossRoar: 0.8,
   bossSlam: 0.8,
   sprintWarn: 0.45,
+  shoutSave: 0.6,
+  shoutKeepGoing: 0.55,
+  shoutWatchOut: 0.55,
 };
 const MUSIC_VOLUME = 0.35;
 const MUSIC_FADE_SECONDS = 0.6;

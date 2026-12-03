@@ -20,6 +20,7 @@ export class Arsenal {
     this.key = null; // equipped special gun, or null for the normal gun
     this.ammo = 0;
     this.onGround = [];
+    this.gate = null; // co-op: (pickup) => collect it now?
   }
 
   get def() {
@@ -38,10 +39,11 @@ export class Arsenal {
     p.sprite.setScale(1.4);
     p.kind = kind;
     this.onGround.push(p);
+    return p;
   }
 
   update(delta, time, player) {
-    this.onGround = updatePickups(this.onGround, delta, time, player, 30, (p) => this.equip(p.kind, p.x, p.y));
+    this.onGround = updatePickups(this.onGround, delta, time, player, 30, (p) => this.equip(p.kind, p.x, p.y), this.gate);
   }
 
   equip(kind, x, y) {

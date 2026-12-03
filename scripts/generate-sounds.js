@@ -373,6 +373,37 @@ const SFX = {
     for (const s of [0, 0.39, 0.83]) tone(b, { start: s, dur: 0.25, from: 150, to: 45, vol: 0.8, decay: 12 });
     return b;
   },
+  // --- Co-op shouts (tones only, no noise, so the files above stay identical) ---
+  shoutWatchOut() {
+    // Urgent alarm whistle: high-low, high-low
+    const b = makeBuffer(0.75);
+    [['A5', 0], ['E5', 0.16], ['A5', 0.36], ['E5', 0.52]].forEach(([n, start]) => {
+      tone(b, { start, dur: 0.15, from: freq(n), type: 'square', vol: 0.22, attack: 0.01, release: 0.04, vibRate: 18, vibDepth: 0.015 });
+      tone(b, { start, dur: 0.15, from: freq(n) * 2, type: 'sine', vol: 0.18, attack: 0.01, release: 0.04 });
+    });
+    lowpass(b, 0.55);
+    return b;
+  },
+  shoutSave() {
+    // A pleading call that rises, with a soft wobble on the last note
+    const b = makeBuffer(0.8);
+    [['E5', 0, 0.14], ['G5', 0.15, 0.14], ['B5', 0.3, 0.45]].forEach(([n, start, dur]) => {
+      tone(b, { start, dur, from: freq(n), type: 'tri', vol: 0.5, attack: 0.015, release: dur * 0.5, vibRate: 7, vibDepth: start > 0.2 ? 0.025 : 0 });
+      tone(b, { start, dur, from: freq(n) / 2, type: 'sine', vol: 0.25, attack: 0.015, release: dur * 0.5 });
+    });
+    return b;
+  },
+  shoutKeepGoing() {
+    // A short bright rally fanfare: "da-da-DAA!"
+    const b = makeBuffer(0.7);
+    [['C5', 0, 0.09], ['C5', 0.1, 0.09], ['G5', 0.21, 0.42]].forEach(([n, start, dur]) => {
+      tone(b, { start, dur, from: freq(n), type: 'saw', vol: 0.2, attack: 0.01, release: Math.min(0.25, dur * 0.5) });
+      tone(b, { start, dur, from: freq(n), type: 'square', vol: 0.14, attack: 0.01, release: Math.min(0.25, dur * 0.5) });
+      tone(b, { start, dur, from: freq(n) * 1.26, type: 'tri', vol: 0.18, attack: 0.01, release: Math.min(0.25, dur * 0.5) }); // a third above
+    });
+    lowpass(b, 0.4);
+    return b;
+  },
 };
 
 // ---------------------------------------------------------------------------
