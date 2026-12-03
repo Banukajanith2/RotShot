@@ -4,6 +4,8 @@ A cartoony zombie shooter in an autumn forest. Play alone, or team up with up to
 
 **Play:** https://banukajanith2.github.io/RotShot/
 
+![RotShot main menu](docs/screenshot.png)
+
 ## Controls
 
 - **WASD** or arrow keys: move
