@@ -1,0 +1,414 @@
+/* RotShot menu styling: warm brown, cream and gold. */
+
+:root {
+  --brown-dark: #3b2414;
+  --brown: #5c3a1e;
+  --brown-light: #8a5a2f;
+  --cream: #fff3dc;
+  --cream-dark: #f0dcb4;
+  --gold: #f2b33d;
+  --gold-dark: #c98a1a;
+  --red: #c8442f;
+  --font: 'Trebuchet MS', 'Segoe UI', Verdana, sans-serif;
+
+  /* Size shared by the two corner widgets (credit badge and Sound button) */
+  --corner-size: 46px;
+  --corner-font: 16px;
+
+  /* Themed mouse cursors: cartoony arrows drawn as inline SVG (hotspot at the tip).
+     Gold = normal, cream = hovering something clickable, grey = disabled. */
+  --cursor-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cpath d='M3 2 L3 22 L8.5 17 L12.5 25.5 L16.5 23.8 L12.6 15.5 L19.5 15.5 Z' fill='%23f2b33d' stroke='%233b2414' stroke-width='2.2' stroke-linejoin='round'/%3E%3Cpath d='M5.5 7 L5.5 14' stroke='%23fff3dc' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E") 3 2, default;
+  --cursor-pointer: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cpath d='M3 2 L3 22 L8.5 17 L12.5 25.5 L16.5 23.8 L12.6 15.5 L19.5 15.5 Z' fill='%23fff3dc' stroke='%233b2414' stroke-width='2.2' stroke-linejoin='round'/%3E%3Ccircle cx='22' cy='22' r='4' fill='%23f2b33d' stroke='%233b2414' stroke-width='1.6'/%3E%3C/svg%3E") 3 2, pointer;
+  --cursor-disabled: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='28' height='28' viewBox='0 0 28 28'%3E%3Cpath d='M3 2 L3 22 L8.5 17 L12.5 25.5 L16.5 23.8 L12.6 15.5 L19.5 15.5 Z' fill='%23cbb89a' stroke='%236b5a44' stroke-width='2.2' stroke-linejoin='round'/%3E%3C/svg%3E") 3 2, not-allowed;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #2a1a0e;
+  font-family: var(--font);
+  color: var(--brown-dark);
+  cursor: var(--cursor-arrow);
+}
+
+#game {
+  position: fixed;
+  inset: 0;
+}
+
+/* The overlay covers the canvas but lets clicks through except on panels. */
+#ui {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.panel {
+  pointer-events: auto;
+  background: var(--cream);
+  border: 6px solid var(--brown);
+  border-radius: 26px;
+  box-shadow: 0 10px 0 var(--brown-dark), 0 18px 40px rgba(0, 0, 0, 0.45);
+  padding: 26px 30px;
+  width: min(440px, 100%);
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  text-align: center;
+  animation: pop-in 0.18s ease-out;
+}
+
+.panel.wide {
+  width: min(560px, 100%);
+}
+
+@keyframes pop-in {
+  from {
+    transform: scale(0.92);
+    opacity: 0;
+  }
+  to {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.title {
+  font-size: 56px;
+  font-weight: 900;
+  margin: 0 0 4px;
+  color: var(--gold);
+  letter-spacing: 2px;
+  text-shadow: 3px 3px 0 var(--brown), -2px -2px 0 var(--brown), 2px -2px 0 var(--brown),
+    -2px 2px 0 var(--brown), 0 6px 0 var(--brown-dark);
+}
+
+.subtitle {
+  margin: 0 0 18px;
+  color: var(--brown-light);
+  font-weight: bold;
+}
+
+h2 {
+  margin: 0 0 12px;
+  font-size: 32px;
+  color: var(--brown);
+}
+
+p {
+  margin: 8px 0;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.row {
+  display: flex;
+  gap: 12px;
+}
+
+.row > * {
+  flex: 1;
+}
+
+.btn {
+  font-family: var(--font);
+  font-size: 20px;
+  font-weight: bold;
+  color: var(--brown-dark);
+  background: var(--gold);
+  border: 4px solid var(--brown);
+  border-radius: 999px;
+  padding: 12px 20px;
+  cursor: var(--cursor-pointer);
+  box-shadow: 0 5px 0 var(--brown);
+  transition: transform 0.06s, box-shadow 0.06s, background 0.1s;
+}
+
+.btn:hover:not(:disabled) {
+  background: #ffc95e;
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(4px);
+  box-shadow: 0 1px 0 var(--brown);
+}
+
+.btn:disabled {
+  cursor: var(--cursor-disabled);
+  background: var(--cream-dark);
+  color: #9b8466;
+  border-color: #9b8466;
+  box-shadow: 0 5px 0 #9b8466;
+}
+
+.btn.secondary {
+  background: var(--cream-dark);
+}
+
+.btn.small {
+  font-size: 15px;
+  padding: 7px 14px;
+}
+
+/* Wrapper so disabled buttons can still show a tooltip on hover. */
+.tooltip {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.tooltip[data-tip]:hover::after {
+  content: attr(data-tip);
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  background: var(--brown-dark);
+  color: var(--cream);
+  font-size: 14px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+input[type='text'] {
+  font-family: var(--font);
+  font-size: 20px;
+  width: 100%;
+  padding: 10px 16px;
+  border: 4px solid var(--brown-light);
+  border-radius: 14px;
+  background: #fffaf0;
+  color: var(--brown-dark);
+  text-align: center;
+  outline: none;
+}
+
+input[type='text']:focus {
+  border-color: var(--gold-dark);
+}
+
+label.field {
+  display: block;
+  text-align: left;
+  font-weight: bold;
+  color: var(--brown);
+  margin-bottom: 4px;
+}
+
+.muted-text {
+  color: var(--brown-light);
+  font-size: 15px;
+}
+
+.error-text {
+  color: var(--red);
+  font-weight: bold;
+  min-height: 1.2em;
+}
+
+/* Shop */
+.coins {
+  font-size: 22px;
+  font-weight: bold;
+  color: var(--gold-dark);
+}
+
+.upgrade {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  background: #fffaf0;
+  border: 3px solid var(--cream-dark);
+  border-radius: 16px;
+  padding: 10px 12px;
+  text-align: left;
+}
+
+.upgrade .info {
+  flex: 1;
+}
+
+.upgrade .name {
+  font-weight: bold;
+  font-size: 18px;
+}
+
+.pips {
+  display: flex;
+  gap: 3px;
+  margin-top: 5px;
+}
+
+.pip {
+  width: 14px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--cream-dark);
+}
+
+.pip.on {
+  background: var(--gold);
+}
+
+.upgrade .btn {
+  font-size: 16px;
+  padding: 8px 14px;
+  min-width: 108px;
+}
+
+/* Stats list on game over */
+.stats {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 16px;
+  text-align: left;
+  font-size: 18px;
+  background: #fffaf0;
+  border-radius: 14px;
+  padding: 12px 18px;
+  margin: 10px 0 16px;
+}
+
+.stats b {
+  color: var(--brown);
+}
+
+/* Creator credit (bottom left, main menu only) */
+#credit {
+  position: fixed;
+  left: 14px;
+  bottom: 14px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+}
+
+#credit[hidden] {
+  display: none;
+}
+
+#credit a {
+  cursor: var(--cursor-pointer);
+  text-decoration: none;
+}
+
+/* Round cream icon button used in both bottom corners (GitHub and sound) */
+.credit-icon {
+  position: relative;
+  z-index: 2; /* above the name so the name slides out from underneath */
+}
+
+.corner-icon {
+  display: grid;
+  place-items: center;
+  width: var(--corner-size);
+  height: var(--corner-size);
+  border-radius: 50%;
+  background: var(--cream); /* same as the name tag */
+  border: 4px solid var(--brown);
+  box-shadow: 0 5px 0 var(--brown);
+  color: var(--brown-dark);
+  padding: 0;
+  cursor: var(--cursor-pointer);
+  transition: transform 0.15s, background 0.1s;
+}
+
+.credit-icon svg {
+  fill: currentColor;
+}
+
+.credit-icon svg .credit-icon-fill {
+  fill: var(--cream); /* same colour as the name tag background */
+}
+
+.corner-icon:hover,
+.corner-icon:focus-visible {
+  background: var(--cream-dark);
+  transform: rotate(-10deg) scale(1.06);
+}
+
+.corner-icon:active {
+  transform: translateY(4px);
+  box-shadow: 0 1px 0 var(--brown);
+}
+
+/* The name tag hides behind the icon and slides right on hover.
+   The clip box begins under the centre of the circle and hides anything to
+   its left, so the tag is only ever visible coming out from behind the logo. */
+.credit-name-clip {
+  position: relative;
+  z-index: 1;
+  margin-left: calc(var(--corner-size) / -2); /* start under the middle of the circle */
+  padding-bottom: 6px; /* room for the tag's drop shadow inside the clip */
+  margin-bottom: -6px;
+  overflow: hidden;
+  pointer-events: none; /* the empty clip area must not trigger hover */
+}
+
+.credit-name {
+  display: flex;
+  align-items: center;
+  height: var(--corner-size); /* same height as the circle and the Sound button */
+  padding: 0 18px 0 34px;
+  background: var(--cream);
+  border: 4px solid var(--brown);
+  border-radius: 0 999px 999px 0;
+  box-shadow: 0 5px 0 var(--brown);
+  color: var(--brown-dark);
+  font-weight: bold;
+  font-size: var(--corner-font);
+  white-space: nowrap;
+  transform: translateX(-101%); /* fully tucked away inside the clip */
+  pointer-events: none; /* not clickable while hidden */
+  transition: transform 0.3s cubic-bezier(0.34, 1.25, 0.64, 1);
+}
+
+#credit:hover .credit-name,
+#credit:focus-within .credit-name {
+  transform: translateX(0);
+  pointer-events: auto;
+}
+
+.credit-name:hover {
+  color: var(--gold-dark);
+  text-decoration: underline;
+}
+
+/* Sound toggle in the corner */
+#sound-btn {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 10;
+  pointer-events: auto;
+}
+
+#sound-btn svg {
+  display: block;
+}
+
+@media (max-width: 480px) {
+  .title {
+    font-size: 42px;
+  }
+  .panel {
+    padding: 20px 18px;
+  }
+}

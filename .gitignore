@@ -1,0 +1,20 @@
+node_modules
+dist
+
+# Local notes and tool settings: never commit
+CLAUDE.md
+.claude/
+
+# Secrets and local environment files
+.env
+.env.*
+*.pem
+*.key
+
+# Logs and OS clutter
+*.log
+.DS_Store
+Thumbs.db
+
+# Build prompt / plan written for Claude: keep local
+PROJECT_PLAN.MD
